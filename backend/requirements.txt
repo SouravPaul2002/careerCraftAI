@@ -7,20 +7,23 @@ email-validator
 python-dotenv
 python-multipart
 
-# Database (PostgreSQL + SQLAlchemy)
+# Database (PostgreSQL + SQLAlchemy + LangGraph Checkpointer)
 sqlalchemy
 psycopg2-binary
+psycopg[binary]
 alembic
 
 # Authentication & HTTP requests
 pyjwt
 bcrypt
+cryptography
 authlib
 httpx
 
 # AI agents & LLM
 langchain
 langgraph
+langgraph-checkpoint-postgres
 langchain-google-genai
 langchain-groq
 langsmith
@@ -33,9 +36,10 @@ pypdf
 python-docx
 beautifulsoup4
 
-# MCP & templates
+# MCP, PDF & templates
 mcp
 jinja2
+reportlab
 
 # Testing
 pytest

@@ -139,3 +139,35 @@ def test_configure_langsmith_env():
         assert os.environ["LANGSMITH_ENDPOINT"] == "https://api.smith.langchain.com"
         assert os.environ["LANGSMITH_API_KEY"] == "lsv2_test_key"
         assert os.environ["LANGSMITH_PROJECT"] == "careercraftAI"
+
+
+def test_huggingface_embeddings_with_mocked_router():
+    from unittest.mock import MagicMock, patch
+    from app.rag.processing.embeddings import embed_query, embed_texts
+
+    # Verify both 1D sentence vector and 2D token matrix (mean pooled) normalize cleanly
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = [
+        [3.0, 4.0] + [0.0] * 382,
+        [[2.0] + [0.0] * 383, [4.0] + [0.0] * 383],
+    ]
+
+    mock_client_instance = MagicMock()
+    mock_client_instance.post.return_value = mock_resp
+    mock_client_cls = MagicMock()
+    mock_client_cls.return_value.__enter__.return_value = mock_client_instance
+
+    with patch("app.rag.processing.embeddings._get_hf_token", return_value="hf_test_token"), \
+         patch("app.rag.processing.embeddings.httpx.Client", mock_client_cls):
+        vecs = embed_texts(["hello", "world"])
+        assert len(vecs) == 2
+        assert len(vecs[0]) == 384
+        assert abs(vecs[0][0] - 0.6) < 1e-6
+        assert abs(vecs[0][1] - 0.8) < 1e-6
+        assert abs(vecs[1][0] - 1.0) < 1e-6
+
+        mock_resp.json.return_value = [[1.0] + [0.0] * 383]
+        qvec = embed_query("agentic ai")
+        assert len(qvec) == 384
+        assert abs(qvec[0] - 1.0) < 1e-6

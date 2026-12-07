@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     APP_NAME: str = "CareerCraft AI"
     DEBUG: bool = True
     FRONTEND_URL: str = "http://localhost:3000"
+    CORS_ORIGINS: str = ""
+    CORS_ALLOW_ORIGIN_REGEX: str = r"^https://([a-zA-Z0-9-]+\.)*vercel\.app$|^http://localhost:(3000|5173)$"
 
     # PostgreSQL database connection string
     DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/careercraft_ai"
@@ -44,6 +46,10 @@ class Settings(BaseSettings):
 
     # LLM provider: 'auto', 'gemini', 'groq', 'ollama'
     LLM_PROVIDER: str = "auto"
+
+    # Hugging Face Inference API Embeddings (replaces local model in production)
+    HF_TOKEN: str = ""
+    HF_EMBEDDING_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
 
     # LangSmith Observability & Tracing
     LANGSMITH_TRACING: str = "false"

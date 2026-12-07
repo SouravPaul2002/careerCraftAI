@@ -33,10 +33,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Allow the React frontend to send requests to this backend
+# Allow the React frontend (and temporary Vercel/localhost fallback origins) to send requests
+_cors_origins = [o.strip().rstrip("/") for o in [settings.FRONTEND_URL, *settings.CORS_ORIGINS.split(",")] if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.FRONTEND_URL],
+    allow_origins=_cors_origins,
+    allow_origin_regex=settings.CORS_ALLOW_ORIGIN_REGEX.strip() or None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
