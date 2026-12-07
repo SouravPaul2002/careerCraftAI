@@ -22,6 +22,10 @@ class ResumeProject(BaseModel):
     """Curated project entry specifically selected for its relevance to the target job."""
 
     name: str = Field(..., description="Project title.")
+    subtitle: Optional[str] = Field(
+        default=None,
+        description="Optional short 3-6 word descriptor (e.g. 'AI-Powered Career Platform').",
+    )
     technologies: List[str] = Field(
         default_factory=list,
         description="Core technologies, frameworks, and tools used in this project.",
@@ -43,6 +47,10 @@ class ResumeExperience(BaseModel):
     role: str = Field(..., description="Job title or internship position held (e.g. 'Software Engineer Intern').")
     location: Optional[str] = Field(default=None, description="Work location (e.g., 'San Francisco, CA' or 'Remote').")
     duration: Optional[str] = Field(default=None, description="Employment or internship dates (e.g., 'Summer 2023').")
+    certificate_url: Optional[str] = Field(
+        default=None,
+        description="Verified certificate link from candidate profile or Drive if available.",
+    )
     bullet_points: List[str] = Field(
         default_factory=list,
         description="Action-oriented bullet points (XYZ format) emphasizing accomplishments, teamwork, and transferable skills.",
@@ -56,6 +64,14 @@ class ResumeEducation(BaseModel):
     institution: str = Field(..., description="University or college name.")
     year: Optional[str] = Field(default=None, description="Graduation year or date range.")
     grade_or_cgpa: Optional[str] = Field(default=None, description="CGPA, GPA, or honors classification.")
+
+
+class ResumeAchievement(BaseModel):
+    """Verified certification, intensive program, hackathon award, or achievement."""
+
+    title: str = Field(..., description="Achievement or certification title.")
+    issuer: Optional[str] = Field(default=None, description="Issuing organization (e.g., 'Google & Kaggle').")
+    url: Optional[str] = Field(default=None, description="Verified certificate URL if present in ground truth.")
 
 
 class TailoredResumeOutput(BaseModel):
@@ -72,7 +88,7 @@ class TailoredResumeOutput(BaseModel):
     )
     selected_projects: List[ResumeProject] = Field(
         default_factory=list,
-        description="The top 2-3 most relevant projects selected from candidate portfolio to demonstrate job fit.",
+        description="Up to 3 most relevant projects selected from candidate portfolio to demonstrate job fit.",
     )
     work_experience: List[ResumeExperience] = Field(
         default_factory=list,
@@ -81,6 +97,10 @@ class TailoredResumeOutput(BaseModel):
     education: List[ResumeEducation] = Field(
         default_factory=list,
         description="Educational degrees and certifications.",
+    )
+    achievements: List[ResumeAchievement] = Field(
+        default_factory=list,
+        description="Verified achievements, intensive programs, or completion certificates if evidenced in profile.",
     )
 
 

@@ -1,10 +1,9 @@
 import logging
-import re
 from langchain_core.output_parsers import PydanticOutputParser
 
 from app.agents.job_analysis.output import JobAnalysisOutput
 from app.agents.job_analysis.prompts import job_analysis_prompt_template
-from app.llm.picker import pick_llm
+from app.llm.picker import extract_json_text, extract_text_content, pick_llm
 from app.tools.jd_tools import clean_and_normalize_jd
 
 logger = logging.getLogger(__name__)
@@ -43,16 +42,11 @@ def run_job_analysis_agent(
 
     # Step 3: helper functions for the pipe chain
     def call_llm(prompt_value) -> str:
-        """Send the formatted prompt to Ollama and return its text content."""
-        return llm.invoke(prompt_value).content
-
-    def clean_json_text(text: str) -> str:
-        """Extract the JSON block between { and } (ignores markdown ```json fences)."""
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        return match.group(0) if match else text
+        """Send the formatted prompt to LLM and return its normalized text content."""
+        return extract_text_content(llm.invoke(prompt_value))
 
     # Step 4: The classic LangChain pipe chain!
-    chain = job_analysis_prompt_template | call_llm | clean_json_text | parser
+    chain = job_analysis_prompt_template | call_llm | extract_json_text | parser
 
     # Prepare optional user hints
     hints = []

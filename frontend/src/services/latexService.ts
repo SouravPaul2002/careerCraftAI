@@ -24,6 +24,38 @@ async function parseError(response: Response, fallback: string): Promise<string>
   return fallback;
 }
 
+export async function fetchLatestApplicationId(token: string): Promise<number | null> {
+  const response = await fetch(`${API_BASE_URL}/api/latex/latest-application`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    return null;
+  }
+  const data = await response.json();
+  return typeof data?.application_id === 'number' ? data.application_id : null;
+}
+
+export interface CoverLetterTextResponse {
+  application_id: number;
+  job_title: string;
+  company_name?: string | null;
+  candidate_name: string;
+  text: string;
+}
+
+export async function fetchCoverLetterText(
+  token: string,
+  applicationId: number
+): Promise<CoverLetterTextResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/latex/cover-letter-text/${applicationId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response, 'Failed to fetch cover letter text'));
+  }
+  return response.json();
+}
+
 export async function fetchTemplates(token: string): Promise<TemplatesResponse> {
   const response = await fetch(`${API_BASE_URL}/api/latex/templates`, {
     headers: { Authorization: `Bearer ${token}` },

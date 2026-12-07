@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  FileText,
+  Mail,
   Sparkles,
   User as UserIcon,
   Bot,
@@ -29,6 +31,8 @@ interface ChatMessage {
   applicationId?: number | null;
   fitScore?: number | null;
   judgeEvaluation?: JudgeEvaluation | null;
+  resumePageCount?: number | null;
+  latexLayoutParams?: Record<string, any> | null;
   threadId?: string;
   isStreaming?: boolean;
 }
@@ -86,10 +90,11 @@ export function ChatAssistantPage() {
         isStreaming: true,
         stages: [
           { node: 'job_analysis', message: 'Analyzing target Job Description...', completed: false },
-          { node: 'candidate_analysis', message: 'Retrieving verified profile & skills...', completed: false },
+          { node: 'candidate_analysis', message: 'Retrieving verified profile, MCP repos & RAG...', completed: false },
           { node: 'supervisor', message: 'Evaluating fit and tailoring strategy...', completed: false },
           { node: 'application_generation', message: 'Drafting tailored resume & cover letter...', completed: false },
           { node: 'judge', message: 'Auditing factual accuracy with LLM Judge...', completed: false },
+          { node: 'latex_fit', message: 'Fitting canonical LaTeX resume to 1 page...', completed: false },
         ],
       },
     ];
@@ -132,6 +137,8 @@ export function ChatAssistantPage() {
                   applicationId: chunk.application_id,
                   fitScore: chunk.fit_score,
                   judgeEvaluation: chunk.decision,
+                  resumePageCount: chunk.resume_page_count,
+                  latexLayoutParams: chunk.latex_layout_params,
                   text: chunk.application
                     ? `I have successfully analyzed the role and generated a tailored application package. Review the draft below, approve it, or request automated AI revisions.`
                     : 'The multi-agent workflow completed.',
@@ -302,6 +309,9 @@ export function ChatAssistantPage() {
                             type="button"
                             onClick={() => setMsgTab(msg.id, 'resume')}
                             style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.35rem',
                               padding: '0.35rem 0.75rem',
                               borderRadius: 'var(--radius-full)',
                               fontSize: '0.8125rem',
@@ -312,12 +322,16 @@ export function ChatAssistantPage() {
                               color: activeTab === 'resume' ? '#ffffff' : 'var(--text-secondary)',
                             }}
                           >
-                            📄 Tailored Resume
+                            <FileText size={13} />
+                            <span>Tailored Resume</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setMsgTab(msg.id, 'cover_letter')}
                             style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.35rem',
                               padding: '0.35rem 0.75rem',
                               borderRadius: 'var(--radius-full)',
                               fontSize: '0.8125rem',
@@ -328,8 +342,15 @@ export function ChatAssistantPage() {
                               color: activeTab === 'cover_letter' ? '#ffffff' : 'var(--text-secondary)',
                             }}
                           >
-                            ✉️ Cover Letter
+                            <Mail size={13} />
+                            <span>Cover Letter</span>
                           </button>
+                          {msg.resumePageCount && (
+                            <span className="badge-success" style={{ marginLeft: '0.25rem' }}>
+                              {msg.resumePageCount}-Page Canonical PDF
+                              {msg.latexLayoutParams?.body_font_pt ? ` · ${msg.latexLayoutParams.body_font_pt}pt` : ''}
+                            </span>
+                          )}
                         </div>
 
                         {/* Open in Studio Action */}

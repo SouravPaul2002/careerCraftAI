@@ -60,6 +60,10 @@ async def run_orchestrator(
             application_id=result_state.get("application_id"),
             judge_evaluation=result_state.get("judge_evaluation"),
             revision_count=result_state.get("revision_count", 0),
+            latex_template_name=result_state.get("latex_template_name"),
+            latex_layout_params=result_state.get("latex_layout_params"),
+            rendered_resume_latex=result_state.get("rendered_resume_latex"),
+            resume_page_count=result_state.get("resume_page_count"),
             errors=result_state.get("errors", []),
         )
 
@@ -92,6 +96,9 @@ async def stream_orchestrator(
             latest_app_id = None
             fit_score = None
             judge_decision = None
+            rendered_resume_latex = None
+            resume_page_count = None
+            latex_layout_params = None
 
             async for chunk in stream_agent_workflow(
                 user_id=current_user.id,
@@ -107,19 +114,32 @@ async def stream_orchestrator(
                         ja = updates["job_analysis"]
                         msg = f"Target Role Analyzed: {ja.get('job_title', 'Role')} at {ja.get('company_name', 'Target Company')}"
                     elif node_name == "candidate_analysis":
-                        msg = "Verified candidate background and domain competencies"
+                        msg = "Verified candidate background, MCP repositories & domain competencies"
                     elif node_name == "supervisor" and updates.get("supervisor_evaluation"):
                         se = updates["supervisor_evaluation"]
                         fit_score = se.get("fit_score")
                         msg = f"Candidate match evaluated: {fit_score}% Fit"
-                    elif node_name == "application_generation" and updates.get("generated_application"):
+                    elif node_name in ("application_generation", "react_revision") and updates.get("generated_application"):
                         latest_application = updates["generated_application"]
-                        latest_app_id = updates.get("application_id")
-                        msg = "Tailored Resume and Cover Letter drafted"
+                        if updates.get("application_id"):
+                            latest_app_id = updates.get("application_id")
+                        msg = (
+                            "Tailored Resume and Cover Letter drafted"
+                            if node_name == "application_generation"
+                            else "Application revised from audit feedback"
+                        )
                     elif node_name == "judge" and updates.get("judge_evaluation"):
                         je = updates["judge_evaluation"]
                         judge_decision = je.get("decision")
                         msg = f"LLM-as-a-Judge Audit: {judge_decision} (Accuracy: {je.get('factual_accuracy_score', 0)}%)"
+                    elif node_name == "latex_fit":
+                        rendered_resume_latex = updates.get("rendered_resume_latex")
+                        resume_page_count = updates.get("resume_page_count")
+                        latex_layout_params = updates.get("latex_layout_params")
+                        preset_name = (latex_layout_params or {}).get("preset", "standard")
+                        msg = (
+                            f"Canonical 1-Page LaTeX Verified ({resume_page_count or 1} page · {preset_name})"
+                        )
 
                     payload_data = {
                         "event": "stage_update",
@@ -129,7 +149,7 @@ async def stream_orchestrator(
                     }
                     yield f"data: {json.dumps(payload_data)}\n\n"
 
-            yield f"data: {json.dumps({'event': 'complete', 'application_id': latest_app_id, 'application': latest_application, 'fit_score': fit_score, 'decision': judge_decision})}\n\n"
+            yield f"data: {json.dumps({'event': 'complete', 'application_id': latest_app_id, 'application': latest_application, 'fit_score': fit_score, 'decision': judge_decision, 'rendered_resume_latex': rendered_resume_latex, 'resume_page_count': resume_page_count, 'latex_layout_params': latex_layout_params})}\n\n"
 
         except Exception as e:
             logger.error(f"Error in stream_orchestrator: {e}", exc_info=True)
@@ -205,6 +225,10 @@ async def resume_orchestrator(
             application_id=result_state.get("application_id"),
             judge_evaluation=result_state.get("judge_evaluation"),
             revision_count=result_state.get("revision_count", 0),
+            latex_template_name=result_state.get("latex_template_name"),
+            latex_layout_params=result_state.get("latex_layout_params"),
+            rendered_resume_latex=result_state.get("rendered_resume_latex"),
+            resume_page_count=result_state.get("resume_page_count"),
             errors=result_state.get("errors", []),
         )
 

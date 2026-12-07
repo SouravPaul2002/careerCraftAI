@@ -5,7 +5,6 @@ based on Judge critiques or Human feedback.
 """
 import json
 import logging
-import re
 from typing import Any, Dict, List, Optional, Union
 
 from langchain_core.output_parsers import PydanticOutputParser
@@ -13,7 +12,7 @@ from langchain_core.output_parsers import PydanticOutputParser
 from app.agents.application_generation.output import ApplicationPackageOutput
 from app.agents.judge.output import JudgeEvaluationOutput
 from app.agents.revision.prompts import revision_prompt_template
-from app.llm.picker import pick_llm
+from app.llm.picker import extract_json_text, extract_text_content, pick_llm
 
 logger = logging.getLogger(__name__)
 
@@ -84,15 +83,10 @@ def run_revision_agent(
     llm = pick_llm("medium")
     parser = PydanticOutputParser(pydantic_object=ApplicationPackageOutput)
 
-    def call_llm(prompt_value) -> list[dict[Any, Any] | str] | str:
-        return llm.invoke(prompt_value).content
+    def call_llm(prompt_value) -> str:
+        return extract_text_content(llm.invoke(prompt_value))
 
-    def clean_json_text(response) -> str:
-        text = response.content if hasattr(response, "content") else str(response)
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        return match.group(0) if match else text
-
-    chain = revision_prompt_template | call_llm | clean_json_text | parser
+    chain = revision_prompt_template | call_llm | extract_json_text | parser
 
     # 3. Execute revision chain with fallback to current draft
     try:

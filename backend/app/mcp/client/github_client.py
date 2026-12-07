@@ -42,6 +42,43 @@ def _github_headers(access_token: str) -> Dict[str, str]:
     }
 
 
+def list_user_repositories(
+    access_token: str,
+    limit: int = 30,
+) -> List[Dict[str, Any]]:
+    """List public repositories owned or accessible by the authenticated user."""
+    url = f"{GITHUB_API_BASE}/user/repos"
+    try:
+        response = httpx.get(
+            url,
+            headers=_github_headers(access_token),
+            params={"visibility": "public", "sort": "updated", "per_page": min(limit, 50)},
+            timeout=15.0,
+        )
+        response.raise_for_status()
+        repos = response.json()
+        results: List[Dict[str, Any]] = []
+        for r in repos:
+            if r.get("private", False):
+                continue
+            results.append({
+                "name": r.get("name"),
+                "full_name": r.get("full_name"),
+                "owner": (r.get("owner") or {}).get("login"),
+                "description": r.get("description"),
+                "primary_language": r.get("language"),
+                "topics": r.get("topics", []),
+                "stars": r.get("stargazers_count", 0),
+                "is_fork": bool(r.get("fork", False)),
+                "updated_at": r.get("updated_at"),
+                "html_url": r.get("html_url"),
+            })
+        return results
+    except Exception as e:
+        logger.error(f"GitHub MCP error in list_user_repositories: {e}")
+        return [{"error": str(e)}]
+
+
 def get_repository_details(access_token: str, owner: str, repo: str) -> Dict[str, Any]:
     """Fetch repository metadata including description, language, stars, and topics."""
     url = f"{GITHUB_API_BASE}/repos/{owner}/{repo}"

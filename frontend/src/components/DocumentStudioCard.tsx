@@ -2,16 +2,14 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import {
   compileLatexToPdfBlob,
+  fetchCoverLetterText,
   fetchDocumentVersions,
-  fetchTemplates,
+  fetchLatestApplicationId,
   renderLatexDocument,
   saveDocumentVersion,
   validateLatexCode,
 } from '../services/latexService';
-import type {
-  DocumentVersionItem,
-  TemplateItem,
-} from '../types/latex';
+import type { DocumentVersionItem } from '../types/latex';
 import {
   FileText,
   Mail,
@@ -25,6 +23,7 @@ import {
   RefreshCw,
   Zap,
   Check,
+  Copy,
 } from 'lucide-react';
 
 interface DocumentStudioProps {
@@ -36,15 +35,14 @@ export function DocumentStudioCard({ initialApplicationId }: DocumentStudioProps
 
   const [applicationId, setApplicationId] = useState<number>(initialApplicationId || 1);
   const [docType, setDocType] = useState<'resume' | 'cover_letter'>('resume');
-  const [selectedTemplate, setSelectedTemplate] = useState<string>('modern');
-
-  const [resumeTemplates, setResumeTemplates] = useState<TemplateItem[]>([]);
-  const [coverLetterTemplates, setCoverLetterTemplates] = useState<TemplateItem[]>([]);
+  const [selectedTemplate, setSelectedTemplate] = useState<string>('canonical');
 
   // Workspace View Mode: 'split' | 'editor' | 'pdf'
   const [viewMode, setViewMode] = useState<'split' | 'editor' | 'pdf'>('split');
 
   const [latexCode, setLatexCode] = useState<string>('');
+  const [coverLetterText, setCoverLetterText] = useState<string>('');
+  const [copiedText, setCopiedText] = useState<boolean>(false);
   const [validationStatus, setValidationStatus] = useState<{
     valid: boolean;
     message?: string | null;
@@ -58,61 +56,130 @@ export function DocumentStudioCard({ initialApplicationId }: DocumentStudioProps
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Sync prop changes
-  useEffect(() => {
-    if (initialApplicationId) {
-      setApplicationId(initialApplicationId);
-    }
-  }, [initialApplicationId]);
-
-  // Load templates on mount
+  // Sync prop changes or resolve latest application when opened directly from navbar
   useEffect(() => {
     if (!token) return;
-    fetchTemplates(token)
-      .then((data) => {
-        setResumeTemplates(data.resume_templates);
-        setCoverLetterTemplates(data.cover_letter_templates);
-      })
-      .catch((err) => {
-        console.error('Failed to load templates', err);
-      });
-  }, [token]);
+    if (initialApplicationId) {
+      setApplicationId(initialApplicationId);
+      handleRenderDocument('canonical', 'resume', initialApplicationId);
+      return;
+    }
+
+    let cancelled = false;
+    fetchLatestApplicationId(token).then((latestId) => {
+      if (cancelled || !latestId) return;
+      setApplicationId(latestId);
+      handleRenderDocument('canonical', 'resume', latestId);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, initialApplicationId]);
 
   // Load versions whenever application ID or document type changes
   useEffect(() => {
     if (!token || !applicationId) return;
-    loadVersions();
+    loadVersions(applicationId, docType);
   }, [token, applicationId, docType]);
 
-  const loadVersions = async () => {
-    if (!token || !applicationId) return;
+  const loadVersions = async (
+    targetAppId: number = applicationId,
+    targetDocType: 'resume' | 'cover_letter' = docType
+  ) => {
+    if (!token || !targetAppId) return;
     try {
-      const data = await fetchDocumentVersions(token, applicationId, docType);
+      const data = await fetchDocumentVersions(token, targetAppId, targetDocType);
       setVersionHistory(data.versions);
     } catch (err: any) {
       console.warn('Could not load version history:', err.message);
     }
   };
 
-  // Render LaTeX from template
-  const handleRenderDocument = async (overrideTemplate?: string) => {
-    if (!token || !applicationId) return;
+  // Load plain-text Cover Letter for current application
+  const handleLoadCoverLetterText = async (overrideAppId?: number) => {
+    const targetAppId = overrideAppId ?? applicationId;
+    if (!token || !targetAppId) return;
+
     setIsLoading(true);
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    const tmpl = overrideTemplate || selectedTemplate;
+    try {
+      const data = await fetchCoverLetterText(token, targetAppId);
+      setCoverLetterText(data.text);
+      setSuccessMessage(`Loaded plain-text Cover Letter for Application #${targetAppId}.`);
+      await loadVersions(targetAppId, 'cover_letter');
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Error loading cover letter text');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Copy plain-text Cover Letter to clipboard
+  const handleCopyCoverLetter = async () => {
+    if (!coverLetterText) return;
+    try {
+      await navigator.clipboard.writeText(coverLetterText);
+      setCopiedText(true);
+      setSuccessMessage('Cover letter copied to clipboard.');
+      setTimeout(() => setCopiedText(false), 2000);
+    } catch {
+      setErrorMessage('Could not copy to clipboard.');
+    }
+  };
+
+  // Download plain-text Cover Letter (.txt)
+  const handleDownloadTxt = () => {
+    if (!coverLetterText) return;
+    const blob = new Blob([coverLetterText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cover_letter_app${applicationId}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // Render LaTeX from template (uses explicit overrides to avoid stale React state closures)
+  const handleRenderDocument = async (
+    overrideTemplate?: string,
+    overrideDocType?: 'resume' | 'cover_letter',
+    overrideAppId?: number
+  ) => {
+    const targetAppId = overrideAppId ?? applicationId;
+    const targetDocType = overrideDocType ?? docType;
+
+    if (targetDocType === 'cover_letter') {
+      await handleLoadCoverLetterText(targetAppId);
+      return;
+    }
+
+    const tmpl = overrideTemplate || 'canonical';
+
+    if (!token || !targetAppId) return;
+    setIsLoading(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    setPdfBlobUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
 
     try {
       const result = await renderLatexDocument(token, {
-        application_id: applicationId,
-        document_type: docType,
+        application_id: targetAppId,
+        document_type: targetDocType,
         template_name: tmpl,
       });
       setLatexCode(result.latex_code);
       setValidationStatus({ valid: true });
-      setSuccessMessage(`Loaded ${docType === 'resume' ? 'Resume' : 'Cover Letter'} in '${tmpl}' template (v${result.version_number})`);
-      await loadVersions();
+      setSuccessMessage(
+        `Loaded ${targetDocType === 'resume' ? 'Resume' : 'Cover Letter'} in '${tmpl}' template (v${result.version_number})`
+      );
+      await loadVersions(targetAppId, targetDocType);
       // Auto-compile preview
       compilePdfDirect(result.latex_code);
     } catch (err: any) {
@@ -128,7 +195,10 @@ export function DocumentStudioCard({ initialApplicationId }: DocumentStudioProps
     try {
       const blob = await compileLatexToPdfBlob(token, code);
       const url = URL.createObjectURL(blob);
-      setPdfBlobUrl(url);
+      setPdfBlobUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return url;
+      });
     } catch (err: any) {
       console.warn('Silent compilation notice:', err.message);
     } finally {
@@ -207,23 +277,25 @@ export function DocumentStudioCard({ initialApplicationId }: DocumentStudioProps
     }
   };
 
-  // Save current LaTeX as a new version
+  // Save current LaTeX or plain-text Cover Letter as a new version
   const handleSaveVersion = async (isApproved = false) => {
-    if (!token || !applicationId || !latexCode) return;
+    const contentToSave = docType === 'cover_letter' ? coverLetterText : latexCode;
+    const templateToSave = docType === 'cover_letter' ? 'plain_text' : selectedTemplate;
+    if (!token || !applicationId || !contentToSave) return;
     setIsLoading(true);
     setErrorMessage(null);
     try {
       const saved = await saveDocumentVersion(token, {
         application_id: applicationId,
         document_type: docType,
-        template_name: selectedTemplate,
-        latex_code: latexCode,
+        template_name: templateToSave,
+        latex_code: contentToSave,
         is_approved: isApproved,
       });
       setSuccessMessage(
         `Version v${saved.version_number} saved${isApproved ? ' (Status: Approved & Finalized)' : ''}.`
       );
-      await loadVersions();
+      await loadVersions(applicationId, docType);
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to save version');
     } finally {
@@ -233,14 +305,17 @@ export function DocumentStudioCard({ initialApplicationId }: DocumentStudioProps
 
   // Restore past version into editor
   const handleRestoreVersion = (version: DocumentVersionItem) => {
+    if (docType === 'cover_letter' || version.template_name === 'plain_text') {
+      setCoverLetterText(version.latex_content);
+      setSuccessMessage(`Restored cover letter version v${version.version_number}.`);
+      return;
+    }
     setLatexCode(version.latex_content);
     setSelectedTemplate(version.template_name);
     setSuccessMessage(`Restored version v${version.version_number} (${version.template_name}).`);
     setValidationStatus({ valid: true });
     compilePdfDirect(version.latex_content);
   };
-
-  const currentTemplateList = docType === 'resume' ? resumeTemplates : coverLetterTemplates;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', maxWidth: '1240px', margin: '0 auto' }}>
@@ -281,7 +356,8 @@ export function DocumentStudioCard({ initialApplicationId }: DocumentStudioProps
               type="button"
               onClick={() => {
                 setDocType('resume');
-                setSelectedTemplate('modern');
+                setSelectedTemplate('canonical');
+                handleRenderDocument('canonical', 'resume');
               }}
               style={{
                 display: 'flex',
@@ -305,7 +381,8 @@ export function DocumentStudioCard({ initialApplicationId }: DocumentStudioProps
               type="button"
               onClick={() => {
                 setDocType('cover_letter');
-                setSelectedTemplate('formal');
+                setSelectedTemplate('plain_text');
+                handleLoadCoverLetterText();
               }}
               style={{
                 display: 'flex',
@@ -375,40 +452,23 @@ export function DocumentStudioCard({ initialApplicationId }: DocumentStudioProps
           padding: '0.75rem 1rem',
         }}
       >
-        {/* Template Selector Pills */}
+        {/* Format Indicator */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Template:</span>
-          {currentTemplateList.map((tmpl) => {
-            const isSelected = selectedTemplate === tmpl.id;
-            return (
-              <button
-                key={tmpl.id}
-                type="button"
-                onClick={() => {
-                  setSelectedTemplate(tmpl.id);
-                  handleRenderDocument(tmpl.id);
-                }}
-                title={tmpl.description}
-                style={{
-                  padding: '0.35rem 0.8rem',
-                  borderRadius: 'var(--radius-full)',
-                  fontSize: '0.8125rem',
-                  fontWeight: isSelected ? 600 : 500,
-                  cursor: 'pointer',
-                  border: '1px solid',
-                  borderColor: isSelected ? 'var(--border-strong)' : 'var(--border-subtle)',
-                  backgroundColor: isSelected ? 'var(--pill-bg)' : 'transparent',
-                  color: isSelected ? 'var(--pill-text)' : 'var(--text-primary)',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                {tmpl.name}
-              </button>
-            );
-          })}
+          <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Format:</span>
+          {docType === 'resume' ? (
+            <span className="badge-clean" title="Locked to canonical single-page A4 resume format">
+              Canonical 1-Page LaTeX
+            </span>
+          ) : (
+            <span className="badge-clean" title="Editable plain text ready to copy or download">
+              Plain Text Cover Letter
+            </span>
+          )}
           <button
             type="button"
-            onClick={() => handleRenderDocument()}
+            onClick={() =>
+              docType === 'cover_letter' ? handleLoadCoverLetterText() : handleRenderDocument('canonical', 'resume')
+            }
             disabled={isLoading}
             style={{
               display: 'flex',
@@ -425,183 +485,240 @@ export function DocumentStudioCard({ initialApplicationId }: DocumentStudioProps
             }}
           >
             <RefreshCw size={12} className={isLoading ? 'animate-spin' : ''} />
-            <span>{isLoading ? 'Rendering...' : 'Load'}</span>
+            <span>{isLoading ? 'Loading...' : 'Load'}</span>
           </button>
         </div>
 
         {/* View Mode & Execution Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          {/* View Mode Toggle */}
-          <div
-            style={{
-              display: 'flex',
-              backgroundColor: 'var(--bg-subtle)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 'var(--radius-full)',
-              padding: '2px',
-            }}
-          >
+        {docType === 'cover_letter' ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button
               type="button"
-              onClick={() => setViewMode('split')}
-              title="Side-by-side view"
-              style={{
-                padding: '0.3rem 0.65rem',
-                borderRadius: 'var(--radius-full)',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                border: 'none',
-                cursor: 'pointer',
-                backgroundColor: viewMode === 'split' ? 'var(--pill-bg)' : 'transparent',
-                color: viewMode === 'split' ? 'var(--pill-text)' : 'var(--text-secondary)',
-              }}
+              onClick={handleCopyCoverLetter}
+              disabled={!coverLetterText}
+              className="btn-pill"
+              style={{ padding: '0.4rem 0.9rem', fontSize: '0.8125rem' }}
             >
-              Split
+              {copiedText ? <Check size={13} /> : <Copy size={13} />}
+              <span>{copiedText ? 'Copied' : 'Copy Text'}</span>
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('editor')}
-              title="Editor only"
+              onClick={() => handleSaveVersion(false)}
+              disabled={isLoading || !coverLetterText}
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '0.25rem',
-                padding: '0.3rem 0.65rem',
+                gap: '0.35rem',
+                padding: '0.35rem 0.75rem',
                 borderRadius: 'var(--radius-full)',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                border: 'none',
-                cursor: 'pointer',
-                backgroundColor: viewMode === 'editor' ? 'var(--pill-bg)' : 'transparent',
-                color: viewMode === 'editor' ? 'var(--pill-text)' : 'var(--text-secondary)',
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+                fontSize: '0.8125rem',
+                fontWeight: 500,
+                cursor: isLoading || !coverLetterText ? 'not-allowed' : 'pointer',
               }}
             >
-              <Code2 size={12} /> Code
+              <Save size={13} />
+              <span>Save</span>
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('pdf')}
-              title="PDF only"
+              onClick={handleDownloadTxt}
+              disabled={!coverLetterText}
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '0.25rem',
-                padding: '0.3rem 0.65rem',
+                gap: '0.35rem',
+                padding: '0.35rem 0.75rem',
                 borderRadius: 'var(--radius-full)',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                border: 'none',
-                cursor: 'pointer',
-                backgroundColor: viewMode === 'pdf' ? 'var(--pill-bg)' : 'transparent',
-                color: viewMode === 'pdf' ? 'var(--pill-text)' : 'var(--text-secondary)',
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'var(--bg-subtle)',
+                color: 'var(--text-primary)',
+                fontSize: '0.8125rem',
+                fontWeight: 500,
+                cursor: !coverLetterText ? 'not-allowed' : 'pointer',
               }}
             >
-              <Eye size={12} /> PDF
+              <Download size={13} />
+              <span>.txt</span>
             </button>
           </div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {/* View Mode Toggle */}
+            <div
+              style={{
+                display: 'flex',
+                backgroundColor: 'var(--bg-subtle)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-full)',
+                padding: '2px',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('split')}
+                title="Side-by-side view"
+                style={{
+                  padding: '0.3rem 0.65rem',
+                  borderRadius: 'var(--radius-full)',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  border: 'none',
+                  cursor: 'pointer',
+                  backgroundColor: viewMode === 'split' ? 'var(--pill-bg)' : 'transparent',
+                  color: viewMode === 'split' ? 'var(--pill-text)' : 'var(--text-secondary)',
+                }}
+              >
+                Split
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('editor')}
+                title="Editor only"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.25rem',
+                  padding: '0.3rem 0.65rem',
+                  borderRadius: 'var(--radius-full)',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  border: 'none',
+                  cursor: 'pointer',
+                  backgroundColor: viewMode === 'editor' ? 'var(--pill-bg)' : 'transparent',
+                  color: viewMode === 'editor' ? 'var(--pill-text)' : 'var(--text-secondary)',
+                }}
+              >
+                <Code2 size={12} /> Code
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('pdf')}
+                title="PDF only"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.25rem',
+                  padding: '0.3rem 0.65rem',
+                  borderRadius: 'var(--radius-full)',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  border: 'none',
+                  cursor: 'pointer',
+                  backgroundColor: viewMode === 'pdf' ? 'var(--pill-bg)' : 'transparent',
+                  color: viewMode === 'pdf' ? 'var(--pill-text)' : 'var(--text-secondary)',
+                }}
+              >
+                <Eye size={12} /> PDF
+              </button>
+            </div>
 
-          {/* Action Buttons with Icons */}
-          <button
-            type="button"
-            onClick={handleValidate}
-            title="Validate LaTeX syntax"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              padding: '0.35rem 0.75rem',
-              borderRadius: 'var(--radius-full)',
-              border: '1px solid var(--border-subtle)',
-              backgroundColor: 'var(--bg-surface)',
-              color: 'var(--text-primary)',
-              fontSize: '0.8125rem',
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
-          >
-            <CheckCircle2 size={13} />
-            <span>Validate</span>
-          </button>
+            {/* Action Buttons with Icons */}
+            <button
+              type="button"
+              onClick={handleValidate}
+              title="Validate LaTeX syntax"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.35rem 0.75rem',
+                borderRadius: 'var(--radius-full)',
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+                fontSize: '0.8125rem',
+                fontWeight: 500,
+                cursor: 'pointer',
+              }}
+            >
+              <CheckCircle2 size={13} />
+              <span>Validate</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleCompileToPdf}
-            disabled={isCompiling}
-            className="btn-pill"
-            style={{ padding: '0.4rem 0.9rem', fontSize: '0.8125rem' }}
-          >
-            <Zap size={13} />
-            <span>{isCompiling ? 'Compiling...' : 'Compile PDF'}</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleCompileToPdf}
+              disabled={isCompiling}
+              className="btn-pill"
+              style={{ padding: '0.4rem 0.9rem', fontSize: '0.8125rem' }}
+            >
+              <Zap size={13} />
+              <span>{isCompiling ? 'Compiling...' : 'Compile PDF'}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => handleSaveVersion(false)}
-            disabled={isLoading || !latexCode}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              padding: '0.35rem 0.75rem',
-              borderRadius: 'var(--radius-full)',
-              border: '1px solid var(--border-subtle)',
-              backgroundColor: 'var(--bg-surface)',
-              color: 'var(--text-primary)',
-              fontSize: '0.8125rem',
-              fontWeight: 500,
-              cursor: isLoading || !latexCode ? 'not-allowed' : 'pointer',
-            }}
-          >
-            <Save size={13} />
-            <span>Save</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => handleSaveVersion(false)}
+              disabled={isLoading || !latexCode}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.35rem 0.75rem',
+                borderRadius: 'var(--radius-full)',
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+                fontSize: '0.8125rem',
+                fontWeight: 500,
+                cursor: isLoading || !latexCode ? 'not-allowed' : 'pointer',
+              }}
+            >
+              <Save size={13} />
+              <span>Save</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleDownloadTex}
-            disabled={!latexCode}
-            title="Download .tex source code"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              padding: '0.35rem 0.75rem',
-              borderRadius: 'var(--radius-full)',
-              border: '1px solid var(--border-subtle)',
-              backgroundColor: 'var(--bg-subtle)',
-              color: 'var(--text-primary)',
-              fontSize: '0.8125rem',
-              fontWeight: 500,
-              cursor: !latexCode ? 'not-allowed' : 'pointer',
-            }}
-          >
-            <Download size={13} />
-            <span>.tex</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleDownloadTex}
+              disabled={!latexCode}
+              title="Download .tex source code"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.35rem 0.75rem',
+                borderRadius: 'var(--radius-full)',
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'var(--bg-subtle)',
+                color: 'var(--text-primary)',
+                fontSize: '0.8125rem',
+                fontWeight: 500,
+                cursor: !latexCode ? 'not-allowed' : 'pointer',
+              }}
+            >
+              <Download size={13} />
+              <span>.tex</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleDownloadPdf}
-            disabled={isCompiling || !latexCode}
-            title="Download compiled PDF"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              padding: '0.35rem 0.75rem',
-              borderRadius: 'var(--radius-full)',
-              border: '1px solid var(--border-subtle)',
-              backgroundColor: 'var(--bg-subtle)',
-              color: 'var(--text-primary)',
-              fontSize: '0.8125rem',
-              fontWeight: 500,
-              cursor: isCompiling || !latexCode ? 'not-allowed' : 'pointer',
-            }}
-          >
-            <Download size={13} />
-            <span>PDF</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={isCompiling || !latexCode}
+              title="Download compiled PDF"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.35rem 0.75rem',
+                borderRadius: 'var(--radius-full)',
+                border: '1px solid var(--border-subtle)',
+                backgroundColor: 'var(--bg-subtle)',
+                color: 'var(--text-primary)',
+                fontSize: '0.8125rem',
+                fontWeight: 500,
+                cursor: isCompiling || !latexCode ? 'not-allowed' : 'pointer',
+              }}
+            >
+              <Download size={13} />
+              <span>PDF</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Clean Feedback Banners */}
@@ -643,169 +760,225 @@ export function DocumentStudioCard({ initialApplicationId }: DocumentStudioProps
       )}
 
       {/* Main Studio Viewport */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns:
-            viewMode === 'split' ? '1fr 1fr' : '1fr',
-          gap: '1.25rem',
-          minHeight: '600px',
-        }}
-      >
-        {/* Left Pane: LaTeX Code Editor */}
-        {(viewMode === 'split' || viewMode === 'editor') && (
+      {docType === 'cover_letter' ? (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-md)',
+            overflow: 'hidden',
+            minHeight: '560px',
+          }}
+        >
           <div
             style={{
               display: 'flex',
-              flexDirection: 'column',
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 'var(--radius-md)',
-              overflow: 'hidden',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              padding: '0.65rem 1rem',
+              borderBottom: '1px solid var(--border-subtle)',
+              backgroundColor: 'var(--bg-subtle)',
+              fontSize: '0.8125rem',
+              fontWeight: 600,
+              color: 'var(--text-secondary)',
             }}
           >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                padding: '0.6rem 1rem',
-                borderBottom: '1px solid var(--border-subtle)',
-                backgroundColor: 'var(--bg-subtle)',
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <Code2 size={14} />
-                <span>LaTeX Source Code</span>
-              </div>
-              {validationStatus && (
-                <span
-                  style={{
-                    fontSize: '0.75rem',
-                    color: validationStatus.valid ? '#16a34a' : '#dc2626',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.3rem',
-                  }}
-                >
-                  {validationStatus.valid ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
-                  {validationStatus.valid ? 'Valid Syntax' : 'Syntax Error'}
-                </span>
-              )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <Mail size={14} />
+              <span>Cover Letter</span>
             </div>
-
-            <textarea
-              value={latexCode}
-              onChange={(e) => {
-                setLatexCode(e.target.value);
-                setValidationStatus(null);
-              }}
-              placeholder={`Click "Load" above to render your ${docType} into editable LaTeX source...`}
-              style={{
-                flex: 1,
-                minHeight: '560px',
-                width: '100%',
-                border: 'none',
-                outline: 'none',
-                resize: 'none',
-                padding: '1rem',
-                fontFamily: 'var(--font-mono)',
-                fontSize: '0.875rem',
-                lineHeight: 1.5,
-                backgroundColor: '#0D0D0D',
-                color: '#F8F7F3',
-              }}
-            />
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)', fontWeight: 500 }}>
+              {coverLetterText.trim() ? coverLetterText.trim().split(/\s+/).length : 0} words
+            </span>
           </div>
-        )}
 
-        {/* Right Pane: Live PDF Viewer */}
-        {(viewMode === 'split' || viewMode === 'pdf') && (
-          <div
+          <textarea
+            value={coverLetterText}
+            onChange={(e) => setCoverLetterText(e.target.value)}
+            placeholder="Click 'Load' above to load your tailored plain-text cover letter..."
             style={{
-              display: 'flex',
-              flexDirection: 'column',
+              flex: 1,
+              minHeight: '520px',
+              width: '100%',
+              border: 'none',
+              outline: 'none',
+              resize: 'vertical',
+              padding: '1.5rem 2rem',
+              fontFamily: 'var(--font-sans)',
+              fontSize: '0.9375rem',
+              lineHeight: 1.7,
               backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 'var(--radius-md)',
-              overflow: 'hidden',
-              minHeight: '600px',
+              color: 'var(--text-primary)',
             }}
-          >
+          />
+        </div>
+      ) : (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns:
+              viewMode === 'split' ? '1fr 1fr' : '1fr',
+            gap: '1.25rem',
+            minHeight: '600px',
+          }}
+        >
+          {/* Left Pane: LaTeX Code Editor */}
+          {(viewMode === 'split' || viewMode === 'editor') && (
             <div
               style={{
                 display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                padding: '0.6rem 1rem',
-                borderBottom: '1px solid var(--border-subtle)',
-                backgroundColor: 'var(--bg-subtle)',
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                color: 'var(--text-secondary)',
+                flexDirection: 'column',
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-md)',
+                overflow: 'hidden',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <Eye size={14} />
-                <span>Compiled PDF Preview</span>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '0.6rem 1rem',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--bg-subtle)',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <Code2 size={14} />
+                  <span>LaTeX Source Code</span>
+                </div>
+                {validationStatus && (
+                  <span
+                    style={{
+                      fontSize: '0.75rem',
+                      color: validationStatus.valid ? '#16a34a' : '#dc2626',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                    }}
+                  >
+                    {validationStatus.valid ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
+                    {validationStatus.valid ? 'Valid Syntax' : 'Syntax Error'}
+                  </span>
+                )}
               </div>
-              {pdfBlobUrl && (
-                <button
-                  type="button"
-                  onClick={handleCompileToPdf}
-                  title="Recompile PDF"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.25rem',
-                    border: 'none',
-                    background: 'none',
-                    color: 'var(--text-secondary)',
-                    fontSize: '0.75rem',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <RefreshCw size={11} className={isCompiling ? 'animate-spin' : ''} />
-                  <span>Refresh</span>
-                </button>
-              )}
-            </div>
 
-            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#F2F0E8' }}>
-              {pdfBlobUrl ? (
-                <iframe
-                  src={pdfBlobUrl}
-                  title="Compiled PDF Preview"
-                  style={{ width: '100%', height: '100%', minHeight: '560px', border: 'none' }}
-                />
-              ) : (
-                <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-secondary)' }}>
-                  <FileText size={36} style={{ color: 'var(--text-tertiary)', marginBottom: '0.75rem' }} />
-                  <p style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.25rem' }}>
-                    No PDF preview compiled yet
-                  </p>
-                  <p style={{ fontSize: '0.8125rem', marginBottom: '1rem' }}>
-                    Click &quot;Compile PDF&quot; or &quot;Load&quot; to build a live PDF document preview.
-                  </p>
+              <textarea
+                value={latexCode}
+                onChange={(e) => {
+                  setLatexCode(e.target.value);
+                  setValidationStatus(null);
+                }}
+                placeholder={`Click "Load" above to render your ${docType} into editable LaTeX source...`}
+                style={{
+                  flex: 1,
+                  minHeight: '560px',
+                  width: '100%',
+                  border: 'none',
+                  outline: 'none',
+                  resize: 'none',
+                  padding: '1rem',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: '0.875rem',
+                  lineHeight: 1.5,
+                  backgroundColor: '#0D0D0D',
+                  color: '#F8F7F3',
+                }}
+              />
+            </div>
+          )}
+
+          {/* Right Pane: Live PDF Viewer */}
+          {(viewMode === 'split' || viewMode === 'pdf') && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-md)',
+                overflow: 'hidden',
+                minHeight: '600px',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '0.6rem 1rem',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--bg-subtle)',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <Eye size={14} />
+                  <span>Compiled PDF Preview</span>
+                </div>
+                {pdfBlobUrl && (
                   <button
                     type="button"
                     onClick={handleCompileToPdf}
-                    disabled={isCompiling || !latexCode}
-                    className="btn-pill"
-                    style={{ padding: '0.45rem 1rem', fontSize: '0.8125rem' }}
+                    title="Recompile PDF"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.25rem',
+                      border: 'none',
+                      background: 'none',
+                      color: 'var(--text-secondary)',
+                      fontSize: '0.75rem',
+                      cursor: 'pointer',
+                    }}
                   >
-                    <Zap size={13} />
-                    <span>Compile Preview</span>
+                    <RefreshCw size={11} className={isCompiling ? 'animate-spin' : ''} />
+                    <span>Refresh</span>
                   </button>
-                </div>
-              )}
+                )}
+              </div>
+
+              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#F2F0E8' }}>
+                {pdfBlobUrl ? (
+                  <iframe
+                    src={pdfBlobUrl}
+                    title="Compiled PDF Preview"
+                    style={{ width: '100%', height: '100%', minHeight: '560px', border: 'none' }}
+                  />
+                ) : (
+                  <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-secondary)' }}>
+                    <FileText size={36} style={{ color: 'var(--text-tertiary)', marginBottom: '0.75rem' }} />
+                    <p style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.25rem' }}>
+                      No PDF preview compiled yet
+                    </p>
+                    <p style={{ fontSize: '0.8125rem', marginBottom: '1rem' }}>
+                      Click &quot;Compile PDF&quot; or &quot;Load&quot; to build a live PDF document preview.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleCompileToPdf}
+                      disabled={isCompiling || !latexCode}
+                      className="btn-pill"
+                      style={{ padding: '0.45rem 1rem', fontSize: '0.8125rem' }}
+                    >
+                      <Zap size={13} />
+                      <span>Compile Preview</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* Version History Strip */}
       <div

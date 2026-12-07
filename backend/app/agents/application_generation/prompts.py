@@ -33,14 +33,16 @@ CRITICAL GUARDRAILS & INSTRUCTIONS:
      "Accomplished [X], as measured by [Y], by doing [Z]"
    - Start each bullet point with a strong active verb (e.g., Architected, Engineered, Implemented, Streamlined, Spearheaded).
 
-4. STRATEGIC PROJECT CURATION:
-   - Select the top 2-3 most relevant projects that directly showcase the technical skills required by the Job Description.
+4. STRATEGIC PROJECT CURATION (UP TO 3 PROJECTS, 1-PAGE BUDGET):
+   - Select up to 3 (2-3) of the most relevant projects that directly showcase the technical skills required by the Job Description.
+   - Keep bullets tight and punchy (1-2 lines each, 2-4 bullets per project) so the final resume strictly fits on a single A4 page.
 
 5. SKILL GROUPING:
-   - Group verified technical skills into logical categories (e.g., Languages, Frameworks, Cloud & Databases, Tools), prioritizing matched competencies.
+   - Group verified technical skills into logical categories (e.g., Languages, Frontend, Backend, Databases, AI/ML, Tools), prioritizing matched competencies.
 
-6. NARRATIVE COVER LETTER:
+6. NARRATIVE COVER LETTER & ACHIEVEMENTS:
    - Write a professional cover letter connecting the candidate's actual accomplishments, internships, and transferable strengths to the target role and company.
+   - Populate 'achievements' only with verified certificates/programs present in the candidate profile or Drive evidence (do not invent any).
 
 7. STRICT JSON SCHEMA:
    - Output valid JSON strictly conforming to the formatting instructions."""

@@ -26,7 +26,7 @@ class RenderLatexRequest(BaseModel):
 
     application_id: int = Field(..., description="ID of the GeneratedApplication.")
     document_type: str = Field(default="resume", description="'resume' or 'cover_letter'.")
-    template_name: str = Field(default="modern", description="Template key.")
+    template_name: str = Field(default="canonical", description="Template key.")
 
 
 class RenderLatexResponse(BaseModel):
@@ -57,7 +57,7 @@ class SaveVersionRequest(BaseModel):
 
     application_id: int
     document_type: str = Field(default="resume")
-    template_name: str = Field(default="modern")
+    template_name: str = Field(default="canonical")
     latex_code: str
     is_approved: bool = Field(default=False)
 

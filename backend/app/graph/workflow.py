@@ -16,11 +16,13 @@ from app.graph.nodes import (
     human_review_node,
     job_analysis_node,
     judge_node,
+    latex_fit_node,
     react_revision_node,
     supervisor_node,
 )
 from app.graph.routing import route_judge_decision
 from app.graph.state import AgentGraphState
+from app.services.latex_service import CANONICAL_RESUME_TEMPLATE
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,7 @@ def build_graph() -> StateGraph:
     builder.add_node("react_revision", react_revision_node)
     builder.add_node("escalate_human_review", escalate_human_review_node)
     builder.add_node("human_review", human_review_node)
+    builder.add_node("latex_fit", latex_fit_node)
 
     # 2. Parallel edges from START to both analysis branches
     builder.add_edge(START, "job_analysis")
@@ -67,9 +70,10 @@ def build_graph() -> StateGraph:
     # 7. ReAct Revision loops back to Judge!
     builder.add_edge("react_revision", "judge")
 
-    # 8. Terminal edges
-    builder.add_edge("human_review", END)
-    builder.add_edge("escalate_human_review", END)
+    # 8. Enforce canonical 1-page LaTeX fit before termination
+    builder.add_edge("human_review", "latex_fit")
+    builder.add_edge("escalate_human_review", "latex_fit")
+    builder.add_edge("latex_fit", END)
 
     return builder
 
@@ -100,6 +104,10 @@ async def run_agent_workflow(
         "revision_count": 0,
         "human_feedback": human_feedback,
         "human_approved": False,
+        "latex_template_name": CANONICAL_RESUME_TEMPLATE,
+        "latex_layout_params": None,
+        "rendered_resume_latex": None,
+        "resume_page_count": None,
         "status": "in_progress",
         "errors": [],
     }
@@ -139,6 +147,10 @@ async def stream_agent_workflow(
         "revision_count": 0,
         "human_feedback": human_feedback,
         "human_approved": False,
+        "latex_template_name": CANONICAL_RESUME_TEMPLATE,
+        "latex_layout_params": None,
+        "rendered_resume_latex": None,
+        "resume_page_count": None,
         "status": "in_progress",
         "errors": [],
     }

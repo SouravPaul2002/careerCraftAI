@@ -39,6 +39,7 @@ export interface ResumeHeader {
 
 export interface ResumeProject {
   name: string;
+  subtitle?: string | null;
   technologies: string[];
   bullet_points: string[];
   repo_url?: string | null;
@@ -49,6 +50,7 @@ export interface ResumeExperience {
   role: string;
   location?: string | null;
   duration?: string | null;
+  certificate_url?: string | null;
   bullet_points: string[];
 }
 
@@ -59,6 +61,12 @@ export interface ResumeEducation {
   grade_or_cgpa?: string | null;
 }
 
+export interface ResumeAchievement {
+  title: string;
+  issuer?: string | null;
+  url?: string | null;
+}
+
 export interface TailoredResume {
   header: ResumeHeader;
   professional_summary: string;
@@ -66,6 +74,7 @@ export interface TailoredResume {
   selected_projects: ResumeProject[];
   work_experience: ResumeExperience[];
   education: ResumeEducation[];
+  achievements?: ResumeAchievement[];
 }
 
 export interface TailoredCoverLetter {
@@ -106,5 +115,9 @@ export interface OrchestratorRunResponse {
   application_id?: number;
   judge_evaluation?: JudgeEvaluation;
   revision_count?: number;
+  latex_template_name?: string;
+  latex_layout_params?: Record<string, any>;
+  rendered_resume_latex?: string;
+  resume_page_count?: number;
   errors: string[];
 }

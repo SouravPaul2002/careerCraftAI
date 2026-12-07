@@ -36,6 +36,12 @@ class AgentGraphState(TypedDict):
     human_feedback: str | None
     human_approved: bool
 
+    # Canonical LaTeX Template & 1-Page Fitting
+    latex_template_name: str
+    latex_layout_params: dict[str, Any] | None
+    rendered_resume_latex: str | None
+    resume_page_count: int | None
+
     # Graph execution status & error tracking
     status: str
     errors: list[str]

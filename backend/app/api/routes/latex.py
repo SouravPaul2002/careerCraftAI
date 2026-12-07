@@ -29,9 +29,11 @@ from app.schemas.latex import (
     ValidateLatexResponse,
 )
 from app.services.latex_service import (
+    CANONICAL_RESUME_TEMPLATE,
     COVER_LETTER_TEMPLATES,
     RESUME_TEMPLATES,
     compile_latex_to_pdf,
+    render_and_fit_one_page_resume,
     render_cover_letter_latex,
     render_resume_latex,
     validate_latex_syntax,
@@ -40,6 +42,103 @@ from app.services.latex_service import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/latex", tags=["LaTeX & Document Studio"])
+
+
+@router.get("/latest-application")
+def get_latest_application(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return the most recent GeneratedApplication ID owned by the authenticated user."""
+    latest = (
+        db.query(GeneratedApplication)
+        .filter(GeneratedApplication.user_id == current_user.id)
+        .order_by(GeneratedApplication.id.desc())
+        .first()
+    )
+    return {"application_id": latest.id if latest else None}
+
+
+def _format_cover_letter_plain_text(
+    cl_data: dict,
+    candidate_name: str,
+    job_title: Optional[str] = None,
+    company_name: Optional[str] = None,
+) -> str:
+    """Format structured cover letter data into clean, ready-to-paste plain text."""
+    role = cl_data.get("target_role") or job_title or "Target Role"
+    company = cl_data.get("company_name") or company_name
+    subject_line = f"Subject: Application for {role}" + (f" at {company}" if company else "")
+
+    parts = [subject_line, ""]
+    salutation = cl_data.get("salutation") or "Dear Hiring Team,"
+    parts.append(salutation)
+    parts.append("")
+
+    if cl_data.get("opening_paragraph"):
+        parts.append(str(cl_data["opening_paragraph"]).strip())
+        parts.append("")
+
+    for para in cl_data.get("body_paragraphs") or []:
+        if str(para).strip():
+            parts.append(str(para).strip())
+            parts.append("")
+
+    if cl_data.get("closing_paragraph"):
+        parts.append(str(cl_data["closing_paragraph"]).strip())
+        parts.append("")
+
+    parts.append(cl_data.get("sign_off") or "Sincerely,")
+    parts.append(candidate_name or "Candidate")
+    return "\n".join(parts)
+
+
+@router.get("/cover-letter-text/{application_id}")
+def get_cover_letter_plain_text(
+    application_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return the tailored Cover Letter as clean plain text (latest saved or formatted from JSON)."""
+    app_record = verify_application_ownership(application_id, current_user.id, db)
+    if not app_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Application {application_id} not found or unauthorized.",
+        )
+
+    resume_header = (app_record.resume_data or {}).get("header") or {}
+    candidate_name = resume_header.get("full_name") or current_user.full_name or "Candidate"
+
+    saved_text_version = (
+        db.query(DocumentVersion)
+        .filter(
+            DocumentVersion.application_id == app_record.id,
+            DocumentVersion.user_id == current_user.id,
+            DocumentVersion.document_type == "cover_letter",
+            DocumentVersion.template_name == "plain_text",
+        )
+        .order_by(DocumentVersion.version_number.desc())
+        .first()
+    )
+
+    if saved_text_version:
+        text_content = saved_text_version.latex_content
+    else:
+        text_content = _format_cover_letter_plain_text(
+            cl_data=app_record.cover_letter_data or {},
+            candidate_name=candidate_name,
+            job_title=app_record.job_title,
+            company_name=app_record.company_name,
+        )
+
+    return {
+        "application_id": app_record.id,
+        "job_title": app_record.job_title,
+        "company_name": app_record.company_name,
+        "candidate_name": candidate_name,
+        "text": text_content,
+    }
 
 
 @router.get("/templates", response_model=TemplatesResponse)
@@ -125,11 +224,16 @@ def render_latex_document(
             version_number=latest_version.version_number,
         )
 
-    # 3. Otherwise render fresh LaTeX source
+    # 3. Otherwise render fresh LaTeX source (with 1-page fit for canonical resumes)
     try:
         if doc_type == "resume":
             resume_data = app_record.resume_data or {}
-            latex_source = render_resume_latex(resume_data, template_name=template_name)
+            if template_name == CANONICAL_RESUME_TEMPLATE:
+                latex_source, _layout, _pages, _pdf = render_and_fit_one_page_resume(
+                    resume_data, template_name=template_name
+                )
+            else:
+                latex_source = render_resume_latex(resume_data, template_name=template_name)
         else:
             cl_data = app_record.cover_letter_data or {}
             profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == current_user.id).first()
@@ -215,12 +319,16 @@ def save_document_version(
             detail="Application not found or unauthorized.",
         )
 
-    is_valid, err = validate_latex_syntax(payload.latex_code)
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot save invalid LaTeX: {err}",
-        )
+    is_plain_text_cl = (
+        payload.document_type == "cover_letter" and payload.template_name == "plain_text"
+    )
+    if not is_plain_text_cl:
+        is_valid, err = validate_latex_syntax(payload.latex_code)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot save invalid LaTeX: {err}",
+            )
 
     # Determine next version number
     current_max = (

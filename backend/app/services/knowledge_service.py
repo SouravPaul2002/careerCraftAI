@@ -1,15 +1,14 @@
 import json
 import logging
-import re
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from langchain_core.output_parsers import PydanticOutputParser, StrOutputParser
+from langchain_core.output_parsers import PydanticOutputParser
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.llm.picker import pick_llm
+from app.llm.picker import extract_json_text, pick_llm
 from app.models.candidate_profile import CandidateProfile
 from app.models.discovered_item import DiscoveredItem
 from app.models.user import User
@@ -46,7 +45,8 @@ class CandidateProjectItem(BaseModel):
 class CandidateEducationItem(BaseModel):
     degree: str = Field(default="", description="Degree and major")
     institution: str = Field(default="", description="University or school")
-    year: str = Field(default="", description="Graduation year")
+    year: str = Field(default="", description="Graduation year or range")
+    grade_or_cgpa: str = Field(default="", description="CGPA, GPA, or percentage if listed")
 
 
 class ExtractedCandidateProfile(BaseModel):
@@ -71,23 +71,16 @@ def _extract_profile_with_llm(candidate_text: str, user_name: str) -> dict[str, 
         }
 
     parser = PydanticOutputParser(pydantic_object=ExtractedCandidateProfile)
-    str_parser = StrOutputParser()
 
-    # Limit prompt context length to avoid overwhelming LLM context window
-    truncated_text = candidate_text[:5000]
+    # Limit prompt context length while preserving representation across documents
+    truncated_text = candidate_text[:15000]
 
     prompt = f"""You are an expert technical recruiter analyzing candidate documents (resume, projects, GitHub code). \n Extract structured candidate intelligence for candidate: {user_name} \n Candidate Documents: {truncated_text} \n {parser.get_format_instructions()} """
 
     try:
         llm = pick_llm("medium")
         response = llm.invoke(prompt)
-        raw_text = str_parser.invoke(
-            response.content if hasattr(response, "content") else str(response)
-        )
-
-        # Robust extraction in case LLM wraps JSON in markdown fences
-        match = re.search(r"\{.*\}", raw_text, re.DOTALL)
-        clean_json = match.group(0) if match else raw_text
+        clean_json = extract_json_text(response)
 
         parsed_profile: ExtractedCandidateProfile = parser.parse(clean_json)
         return parsed_profile.model_dump()
@@ -148,7 +141,7 @@ def sync_user_knowledge(user_id: int, db: Session) -> dict[str, Any]:
         if not raw_text.strip():
             continue
 
-        text_corpus_for_llm.append(f"--- Document: {doc.get('title')} ---\n{raw_text[:2000]}")
+        text_corpus_for_llm.append(f"--- Document: {doc.get('title')} ---\n{raw_text[:5000]}")
 
         ext_id = str(doc["external_id"])
         new_hash = compute_content_hash(raw_text)

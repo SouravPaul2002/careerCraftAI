@@ -1,0 +1,188 @@
+\documentclass[10pt,a4paper]{article}
+
+% ---------- Packages ----------
+\usepackage[
+    top=\VAR{layout.top_margin_in}in,
+    bottom=\VAR{layout.bottom_margin_in}in,
+    left=\VAR{layout.left_margin_in}in,
+    right=\VAR{layout.right_margin_in}in
+]{geometry}
+
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{hyperref}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+
+% ---------- Hyperlinks ----------
+\hypersetup{
+    colorlinks=true,
+    urlcolor=blue,
+    linkcolor=black
+}
+
+% ---------- General formatting ----------
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+
+% ---------- Section formatting ----------
+\titleformat{\section}
+    {\large\bfseries}
+    {}
+    {0em}
+    {}
+    [\titlerule]
+
+\titlespacing{\section}
+    {0pt}
+    {\VAR{layout.section_before_pt}pt}
+    {\VAR{layout.section_after_pt}pt}
+
+% ---------- Lists ----------
+\setlist[itemize]{
+    leftmargin=16pt,
+    itemsep=\VAR{layout.item_sep_pt}pt,
+    topsep=\VAR{layout.top_sep_pt}pt,
+    parsep=0pt,
+    partopsep=0pt
+}
+
+% ---------- Custom commands ----------
+\newcommand{\resumeItem}[1]{
+    \item #1
+}
+
+\newcommand{\project}[2]{
+    \textbf{#1} \hfill #2
+}
+
+\begin{document}
+\BLOCK{if layout.body_font_pt and layout.body_font_pt != 10}
+\fontsize{\VAR{layout.body_font_pt}pt}{\VAR{layout.body_leading_pt}pt}\selectfont
+\BLOCK{endif}
+
+% =========================================================
+% HEADER
+% =========================================================
+
+\begin{center}
+    {\LARGE \textbf{\VAR{header.full_name | default('Candidate') | upper | latex_escape}}} \\[3pt]
+
+    \BLOCK{if header.email and header.phone}
+    \href{mailto:\VAR{header.email | latex_url}}{\VAR{header.email | latex_escape}}
+    \quad | \quad
+    \VAR{header.phone | latex_escape}
+    \BLOCK{elif header.email}
+    \href{mailto:\VAR{header.email | latex_url}}{\VAR{header.email | latex_escape}}
+    \BLOCK{elif header.phone}
+    \VAR{header.phone | latex_escape}
+    \BLOCK{endif}
+    \BLOCK{if header.location and not (header.email and header.phone)}
+    \quad | \quad \VAR{header.location | latex_escape}
+    \BLOCK{endif}
+    \BLOCK{if header.github_url or header.linkedin_url or header.portfolio_url} \\[2pt]
+    \BLOCK{if header.github_url}\href{\VAR{header.github_url | latex_url}}{\VAR{header.github_url | display_url | latex_escape}}\BLOCK{endif}
+    \BLOCK{if header.github_url and header.linkedin_url} \quad \BLOCK{endif}
+    \BLOCK{if header.linkedin_url}\href{\VAR{header.linkedin_url | latex_url}}{\VAR{header.linkedin_url | display_url | latex_escape}}\BLOCK{endif}
+    \BLOCK{if (header.github_url or header.linkedin_url) and header.portfolio_url} \quad \BLOCK{endif}
+    \BLOCK{if header.portfolio_url}\href{\VAR{header.portfolio_url | latex_url}}{\VAR{header.portfolio_url | display_url | latex_escape}}\BLOCK{endif}
+    \BLOCK{endif}
+\end{center}
+
+% =========================================================
+% OBJECTIVE
+% =========================================================
+\BLOCK{if professional_summary}
+\section*{OBJECTIVE}
+
+\VAR{professional_summary | latex_escape}
+\BLOCK{endif}
+
+% =========================================================
+% EXPERIENCE
+% =========================================================
+\BLOCK{if work_experience}
+\section*{EXPERIENCE}
+
+\BLOCK{for exp in work_experience}
+\textbf{\VAR{exp.role | latex_escape}} \hfill \textbf{\VAR{exp.duration | default('') | latex_escape}}\\
+\textbf{\VAR{exp.company | latex_escape}}\BLOCK{if exp.certificate_url} \hfill \href{\VAR{exp.certificate_url | latex_url}}{Certificate}\BLOCK{elif exp.location} \hfill \VAR{exp.location | latex_escape}\BLOCK{endif}
+
+\BLOCK{if exp.bullet_points}
+\begin{itemize}
+\BLOCK{for bullet in exp.bullet_points}
+\resumeItem{\VAR{bullet | latex_escape}}
+\BLOCK{endfor}
+\end{itemize}
+\BLOCK{endif}
+\BLOCK{endfor}
+\BLOCK{endif}
+
+% =========================================================
+% SKILLS
+% =========================================================
+\BLOCK{if skills}
+\section*{SKILLS}
+
+\begin{itemize}
+\BLOCK{for category, skill_list in skills.items()}
+    \item \textbf{\VAR{category | latex_escape}:} \VAR{skill_list | join(", ") | latex_escape}
+\BLOCK{endfor}
+\end{itemize}
+\BLOCK{endif}
+
+% =========================================================
+% PROJECTS
+% =========================================================
+\BLOCK{if selected_projects}
+\section*{PROJECTS}
+
+\BLOCK{for proj in selected_projects[:3]}
+\textbf{\VAR{proj.name | latex_escape}\BLOCK{if proj.subtitle} -- \VAR{proj.subtitle | latex_escape}\BLOCK{endif}}
+
+\begin{itemize}
+\BLOCK{if proj.technologies}
+    \resumeItem{\textbf{Tech Stack:} \VAR{proj.technologies | join(", ") | latex_escape}.}
+\BLOCK{endif}
+\BLOCK{for bullet in proj.bullet_points}
+    \resumeItem{\VAR{bullet | latex_escape}}
+\BLOCK{endfor}
+\BLOCK{if proj.repo_url}
+    \resumeItem{\textbf{GitHub:} \href{\VAR{proj.repo_url | latex_url}}{\VAR{proj.repo_url | display_url | latex_escape}}}
+\BLOCK{endif}
+\end{itemize}
+\BLOCK{endfor}
+\BLOCK{endif}
+
+% =========================================================
+% EDUCATION
+% =========================================================
+\BLOCK{if education}
+\section*{EDUCATION}
+
+\begin{tabularx}{\textwidth}{X r}
+\BLOCK{for edu in education}
+    \textbf{\VAR{edu.degree | latex_escape} | \VAR{edu.institution | latex_escape}} & \BLOCK{if edu.grade_or_cgpa}\textbf{CGPA: \VAR{edu.grade_or_cgpa | latex_escape}}\BLOCK{endif} \\
+    \VAR{edu.year | default('') | latex_escape} & \BLOCK{if not loop.last}\\[2pt]\BLOCK{endif}
+\BLOCK{endfor}
+\end{tabularx}
+\BLOCK{endif}
+
+% =========================================================
+% ACHIEVEMENTS
+% =========================================================
+\BLOCK{if achievements}
+\section*{ACHIEVEMENTS}
+
+\begin{itemize}
+\BLOCK{for ach in achievements}
+    \resumeItem{\textbf{\VAR{ach.title | latex_escape}}\BLOCK{if ach.issuer} -- \VAR{ach.issuer | latex_escape}\BLOCK{endif}\BLOCK{if ach.url} \href{\VAR{ach.url | latex_url}}{(Certificate)}\BLOCK{endif}.}
+\BLOCK{endfor}
+\end{itemize}
+\BLOCK{endif}
+
+\end{document}

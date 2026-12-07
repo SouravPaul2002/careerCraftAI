@@ -40,6 +40,10 @@ class OrchestratorRunResponse(BaseModel):
     application_id: Optional[int] = Field(default=None, description="Persisted application record ID.")
     judge_evaluation: Optional[Dict[str, Any]] = Field(default=None, description="LLM-as-a-Judge evaluation report.")
     revision_count: int = Field(default=0, description="Number of autonomous revision iterations performed.")
+    latex_template_name: Optional[str] = Field(default=None, description="Canonical LaTeX template used.")
+    latex_layout_params: Optional[Dict[str, Any]] = Field(default=None, description="Applied layout tuning parameters.")
+    rendered_resume_latex: Optional[str] = Field(default=None, description="Final 1-page verified LaTeX resume source.")
+    resume_page_count: Optional[int] = Field(default=None, description="Compiled PDF page count.")
     errors: List[str] = Field(default_factory=list, description="Any errors or warnings during execution.")
 
 

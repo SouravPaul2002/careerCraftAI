@@ -3,13 +3,12 @@ Candidate Analysis Agent.
 Analyzes the candidate's verified profile data and returns a structured CandidateAnalysisOutput.
 """
 import logging
-import re
 from typing import Any, Dict, Union
 from langchain_core.output_parsers import PydanticOutputParser
 
 from app.agents.candidate_analysis.output import CandidateAnalysisOutput
 from app.agents.candidate_analysis.prompts import candidate_analysis_prompt_template
-from app.llm.picker import pick_llm
+from app.llm.picker import extract_json_text, extract_text_content, pick_llm
 from app.models.candidate_profile import CandidateProfile
 
 logger = logging.getLogger(__name__)
@@ -59,11 +58,19 @@ def format_profile_for_llm(profile: Union[Dict[str, Any], CandidateProfile, None
             if isinstance(proj, dict):
                 p_name = proj.get("name", "")
                 p_desc = proj.get("description", "")
+                p_techs = proj.get("technologies") or []
+                tech_str = f" [Tech: {', '.join(str(t) for t in p_techs)}]" if p_techs else ""
                 p_url = proj.get("url") or proj.get("link") or proj.get("html_url")
                 url_str = f" [Link: {p_url}]" if p_url else ""
-                lines.append(f"- {p_name}{url_str}: {p_desc}")
+                lines.append(f"- {p_name}{tech_str}{url_str}: {p_desc}")
             else:
                 lines.append(f"- {proj}")
+
+    mcp_evidence = get_val("mcp_evidence") or []
+    if mcp_evidence:
+        lines.append("Verified MCP & RAG Evidence:")
+        for note in mcp_evidence:
+            lines.append(f"- {note}")
 
     if education:
         lines.append("Education:")
@@ -71,16 +78,33 @@ def format_profile_for_llm(profile: Union[Dict[str, Any], CandidateProfile, None
             if isinstance(edu, dict):
                 degree = edu.get("degree", "")
                 institution = edu.get("institution", "")
+                year = edu.get("year") or ""
                 score = (
-                    edu.get("cgpa")
+                    edu.get("grade_or_cgpa")
+                    or edu.get("cgpa")
                     or edu.get("percentage")
                     or edu.get("grade")
                     or edu.get("gpa")
                 )
+                year_str = f" ({year})" if year else ""
                 score_str = f" [Score/CGPA: {score}]" if score else ""
-                lines.append(f"- {degree} from {institution}{score_str}")
+                lines.append(f"- {degree} from {institution}{year_str}{score_str}")
             else:
                 lines.append(f"- {edu}")
+
+    achievements = get_val("achievements") or []
+    if achievements:
+        lines.append("Achievements & Certifications:")
+        for ach in achievements:
+            if isinstance(ach, dict):
+                a_title = ach.get("title", "")
+                a_issuer = ach.get("issuer") or ""
+                a_url = ach.get("url") or ""
+                issuer_str = f" — {a_issuer}" if a_issuer else ""
+                url_str = f" [Certificate: {a_url}]" if a_url else ""
+                lines.append(f"- {a_title}{issuer_str}{url_str}")
+            else:
+                lines.append(f"- {ach}")
 
     return "\n".join(lines)
 
@@ -105,22 +129,17 @@ def run_candidate_analysis_agent(
 
     # Step 3: Helper callables for pipe chain
     def call_llm(prompt_value) -> str:
-        """Send the formatted prompt to LLM and return its text content."""
-        return llm.invoke(prompt_value).content
-
-    def clean_json_text(text: str) -> str:
-        """Extract the JSON block between { and } (ignores markdown fences)."""
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        return match.group(0) if match else text
+        """Send the formatted prompt to LLM and return its normalized text content."""
+        return extract_text_content(llm.invoke(prompt_value))
 
     # Step 4: The LCEL pipe chain
-    chain = candidate_analysis_prompt_template | call_llm | clean_json_text | parser
+    chain = candidate_analysis_prompt_template | call_llm | extract_json_text | parser
 
     # Step 5: Invoke the chain with formatted input variables
     try:
         result: CandidateAnalysisOutput = chain.invoke(
             {
-                "profile_text": profile_text[:5000],
+                "profile_text": profile_text[:9000],
                 "format_instructions": parser.get_format_instructions(),
             }
         )

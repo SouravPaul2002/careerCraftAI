@@ -17,6 +17,7 @@ from app.services.latex_service import (
     validate_latex_syntax,
     render_resume_latex,
     render_cover_letter_latex,
+    render_and_fit_one_page_resume,
     compile_latex_to_pdf,
     RESUME_TEMPLATES,
     COVER_LETTER_TEMPLATES,
@@ -48,6 +49,14 @@ def test_escape_latex_none_and_types():
     assert escape_latex(None) == ""
     assert escape_latex(123) == "123"
     assert escape_latex(45.67) == "45.67"
+
+
+def test_escape_latex_normalizes_unicode_dashes_and_quotes():
+    raw = "Mar 2026 \u2013 Sep 2026 \u2014 AI \u201cPlatform\u201d & Bob\u2019s App"
+    escaped = escape_latex(raw)
+    assert "\u2013" not in escaped
+    assert "\u2014" not in escaped
+    assert "Mar 2026 -- Sep 2026 --- AI ``Platform'' \\& Bob's App" == escaped
 
 
 def test_validate_latex_syntax_valid():
@@ -143,7 +152,7 @@ def test_render_all_resume_templates():
     for t_name in RESUME_TEMPLATES.keys():
         tex = render_resume_latex(sample_resume, template_name=t_name)
         assert r"\documentclass" in tex
-        assert "Dev User" in tex
+        assert "dev user" in tex.lower()
         assert r"Acme Inc \& Co" in tex  # Escaped &
         assert r"50\%" in tex  # Escaped %
         is_valid, err = validate_latex_syntax(tex)
@@ -257,5 +266,138 @@ def test_api_render_latex_success():
             assert data["application_id"] == 1
             assert data["document_type"] == "resume"
             assert "Alice Smith" in data["latex_code"]
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+
+
+def test_canonical_template_renders_all_sections_and_caps_three_projects():
+    """Verify canonical template matches user structure, renders achievements, and caps projects at 3."""
+    resume_data = {
+        "header": {
+            "full_name": "Sourav Paul",
+            "email": "sourav@example.com",
+            "phone": "(+91) 9999999999",
+            "github_url": "https://github.com/SouravPaul2002",
+            "linkedin_url": "https://linkedin.com/in/sourav-paul2002",
+        },
+        "professional_summary": "Full-stack and Agentic AI developer building LangGraph & RAG applications.",
+        "skills": {"Languages": ["Python", "TypeScript"], "AI": ["LangChain", "LangGraph", "ChromaDB"]},
+        "work_experience": [
+            {
+                "role": "Software Developer Intern",
+                "company": "Sigilotech Pvt. Ltd.",
+                "duration": "Mar 2026 -- Oct 2026",
+                "certificate_url": "https://drive.google.com/file/d/abc/view",
+                "bullet_points": ["Built AI streaming workflows."],
+            }
+        ],
+        "selected_projects": [
+            {"name": "CareerCraftAI", "subtitle": "Multi-Agent Assistant", "technologies": ["Python", "LangGraph"], "bullet_points": ["Architected multi-agent workflow."], "repo_url": "https://github.com/SouravPaul2002/careerCraftAI"},
+            {"name": "Career Navigator AI", "technologies": ["FastAPI", "React"], "bullet_points": ["Built 3-stage LangGraph pipeline."]},
+            {"name": "Personal Memory Search", "technologies": ["ChromaDB", "OpenCLIP"], "bullet_points": ["Implemented multimodal RAG."]},
+            {"name": "Extra Fourth Project", "technologies": ["SQL"], "bullet_points": ["Should be capped out."]},
+        ],
+        "education": [
+            {"degree": "MCA", "institution": "University of Kalyani, West Bengal", "year": "2024--2026", "grade_or_cgpa": "8.87"}
+        ],
+        "achievements": [
+            {"title": "5-Day AI Agents Intensive Program", "issuer": "Google & Kaggle", "url": "https://drive.google.com/file/d/xyz/view"}
+        ],
+    }
+
+    tex = render_resume_latex(resume_data, template_name="canonical")
+    assert r"\section*{OBJECTIVE}" in tex
+    assert r"\section*{EXPERIENCE}" in tex
+    assert r"\section*{SKILLS}" in tex
+    assert r"\section*{PROJECTS}" in tex
+    assert r"\section*{EDUCATION}" in tex
+    assert r"\section*{ACHIEVEMENTS}" in tex
+    assert "CareerCraftAI" in tex
+    assert "Personal Memory Search" in tex
+    assert "Extra Fourth Project" not in tex
+    assert r"github.com/SouravPaul2002/careerCraftAI" in tex
+    is_valid, err = validate_latex_syntax(tex)
+    assert is_valid is True, err
+
+
+def test_one_page_fit_steps_down_layout_presets():
+    """Verify render_and_fit_one_page_resume steps down margins/font when PDF exceeds 1 page."""
+    resume_data = {
+        "header": {"full_name": "Sourav Paul", "email": "s@example.com"},
+        "professional_summary": "AI Engineer",
+        "skills": {"Languages": ["Python"]},
+        "selected_projects": [{"name": "CareerCraftAI", "technologies": ["Python"], "bullet_points": ["Built agents."]}],
+    }
+
+    # First preset returns 2 pages, second preset fits in 1 page
+    with patch("app.services.latex_service.compile_latex_to_pdf", return_value=b"%PDF-1.4"), \
+         patch("app.services.latex_service.count_pdf_pages", side_effect=[2, 1]):
+        tex, layout, pages, _pdf = render_and_fit_one_page_resume(resume_data, template_name="canonical")
+
+    assert pages == 1
+    assert layout["preset"] == "compact_spacing"
+    assert "top=0.38in" in tex
+
+
+def test_latex_fit_node_updates_state():
+    """Verify latex_fit_node renders canonical LaTeX and stores page count in state."""
+    from app.graph.nodes import latex_fit_node
+
+    state = {
+        "user_id": 1,
+        "application_id": None,
+        "human_approved": True,
+        "latex_template_name": "canonical",
+        "generated_application": {
+            "resume": {
+                "header": {"full_name": "Sourav Paul"},
+                "professional_summary": "AI Engineer",
+            }
+        },
+    }
+
+    with patch(
+        "app.graph.nodes.render_and_fit_one_page_resume",
+        return_value=("\\documentclass{article}\\begin{document}Sourav\\end{document}", {"preset": "compact_9_5pt", "body_font_pt": 9.5}, 1, b"%PDF-1.4"),
+    ):
+        updates = latex_fit_node(state)
+
+    assert updates["latex_template_name"] == "canonical"
+    assert updates["resume_page_count"] == 1
+    assert updates["latex_layout_params"]["preset"] == "compact_9_5pt"
+    assert "Sourav" in updates["rendered_resume_latex"]
+
+
+def test_api_cover_letter_plain_text():
+    """Verify GET /api/latex/cover-letter-text/{application_id} formats clean plain text."""
+    mock_app = MagicMock(spec=GeneratedApplication)
+    mock_app.id = 5
+    mock_app.user_id = 1
+    mock_app.job_title = "Agentic AI Intern"
+    mock_app.company_name = "Nexora Technologies"
+    mock_app.resume_data = {"header": {"full_name": "Sourav Paul"}}
+    mock_app.cover_letter_data = {
+        "target_role": "Agentic AI Intern",
+        "company_name": "Nexora Technologies",
+        "salutation": "Dear Hiring Team,",
+        "opening_paragraph": "I am excited to apply for the Agentic AI Intern position.",
+        "body_paragraphs": ["I built multi-agent LangGraph systems in CareerCraftAI."],
+        "closing_paragraph": "Thank you for considering my application.",
+        "sign_off": "Sincerely,",
+    }
+
+    mock_db = MagicMock(spec=Session)
+    mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
+
+    with patch("app.api.routes.latex.verify_application_ownership", return_value=mock_app):
+        app.dependency_overrides[get_db] = lambda: mock_db
+        try:
+            res = client.get("/api/latex/cover-letter-text/5")
+            assert res.status_code == 200
+            data = res.json()
+            assert data["application_id"] == 5
+            assert "Subject: Application for Agentic AI Intern at Nexora Technologies" in data["text"]
+            assert "Dear Hiring Team," in data["text"]
+            assert "Sourav Paul" in data["text"]
         finally:
             app.dependency_overrides.pop(get_db, None)

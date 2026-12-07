@@ -18,6 +18,7 @@ from app.mcp.client.github_client import (
     get_repository_details,
     get_repository_readme,
     list_repository_tree,
+    list_user_repositories,
     read_repository_file,
 )
 from app.mcp.registry import get_mcp_tools_for_user
@@ -148,14 +149,15 @@ def test_drive_read_google_doc_export():
 # 3. Registry & Multi-User Isolation Tests
 # -------------------------------------------------------------------------
 def test_registry_produces_all_tools():
-    """Verify registry outputs all 8 standardized MCP tools."""
+    """Verify registry outputs all 9 standardized MCP tools."""
     with patch("app.mcp.registry.get_user_github_token", return_value="user-token-gh"), \
          patch("app.mcp.registry.get_user_drive_token", return_value="user-token-drive"):
 
         tools = get_mcp_tools_for_user(user_id=1)
         tool_names = [t.name for t in tools]
 
-        assert len(tools) == 8
+        assert len(tools) == 9
+        assert "github_list_repos" in tool_names
         assert "github_get_repo_details" in tool_names
         assert "github_list_files" in tool_names
         assert "github_read_file" in tool_names
@@ -205,7 +207,7 @@ def test_mcp_api_routes():
         res = client.get("/api/mcp/tools")
         assert res.status_code == 200
         data = res.json()
-        assert data["tools_count"] == 8
+        assert data["tools_count"] == 9
 
         # Test executing a tool
         exec_res = client.post(
@@ -224,3 +226,100 @@ def test_mcp_api_routes():
         assert bad_res.status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+def test_github_list_user_repositories():
+    """Verify list_user_repositories excludes private repos and extracts public metadata."""
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = [
+        {
+            "name": "CareerCraftAI",
+            "full_name": "alice/CareerCraftAI",
+            "owner": {"login": "alice"},
+            "description": "Multi-agent AI job assistant with LangGraph & MCP",
+            "language": "Python",
+            "topics": ["langgraph", "rag", "mcp"],
+            "stargazers_count": 10,
+            "fork": False,
+            "private": False,
+            "updated_at": "2026-12-01T00:00:00Z",
+            "html_url": "https://github.com/alice/CareerCraftAI",
+        },
+        {
+            "name": "secret-notes",
+            "full_name": "alice/secret-notes",
+            "owner": {"login": "alice"},
+            "private": True,
+        },
+    ]
+
+    with patch("httpx.get", return_value=mock_resp):
+        repos = list_user_repositories("fake-token", limit=10)
+        assert len(repos) == 1
+        assert repos[0]["name"] == "CareerCraftAI"
+        assert "langgraph" in repos[0]["topics"]
+
+
+def test_mcp_researcher_invokes_github_tools_and_merges_profile():
+    """Verify MCP researcher calls GitHub MCP tools when bound and merges discovered projects."""
+    from langchain_core.messages import AIMessage
+    from app.agents.candidate_analysis.mcp_researcher import (
+        gather_mcp_and_rag_evidence,
+        merge_mcp_evidence_into_profile,
+    )
+
+    mock_list_tool = MagicMock()
+    mock_list_tool.name = "github_list_repos"
+    mock_list_tool.invoke.return_value = [
+        {
+            "name": "CareerCraftAI",
+            "owner": "alice",
+            "description": "Agentic AI Job Assistant using LangGraph, ChromaDB, FastAPI",
+            "primary_language": "Python",
+            "html_url": "https://github.com/alice/CareerCraftAI",
+        }
+    ]
+
+    # Simulate LLM calling github_list_repos first, then returning structured JSON
+    tool_call_msg = AIMessage(
+        content="",
+        tool_calls=[{"name": "github_list_repos", "args": {"limit": 30}, "id": "tc_1"}],
+    )
+    final_msg = AIMessage(
+        content=(
+            '{"discovered_projects": [{"name": "CareerCraftAI", '
+            '"description": "Built multi-agent LangGraph + ChromaDB RAG career assistant.", '
+            '"technologies": ["Python", "LangGraph", "ChromaDB", "FastAPI"], '
+            '"url": "https://github.com/alice/CareerCraftAI"}], '
+            '"discovered_skills": ["LangGraph", "ChromaDB"], '
+            '"evidence_notes": ["Verified CareerCraftAI repo on GitHub"]}'
+        )
+    )
+
+    mock_bound_llm = MagicMock()
+    mock_bound_llm.invoke.side_effect = [tool_call_msg, final_msg]
+
+    mock_llm = MagicMock()
+    mock_llm.bind_tools.return_value = mock_bound_llm
+
+    with patch("app.agents.candidate_analysis.mcp_researcher._select_active_tools", return_value=[mock_list_tool]), \
+         patch("app.agents.candidate_analysis.mcp_researcher.pick_llm", return_value=mock_llm):
+        evidence = gather_mcp_and_rag_evidence(
+            user_id=1,
+            job_raw_text="Looking for an Agentic AI Intern skilled in LangGraph, RAG, and FastAPI.",
+            existing_profile={"projects": [{"name": "Receipt Management", "description": "CRUD app"}], "skills": ["Python"]},
+        )
+
+    assert len(evidence["projects"]) == 1
+    assert evidence["projects"][0]["name"] == "CareerCraftAI"
+    mock_list_tool.invoke.assert_called_once()
+
+    merged = merge_mcp_evidence_into_profile(
+        {"projects": [{"name": "Receipt Management", "description": "CRUD app"}], "skills": ["Python"]},
+        evidence,
+    )
+    project_names = [p["name"] for p in merged["projects"]]
+    assert "Receipt Management" in project_names
+    assert "CareerCraftAI" in project_names
+    assert "LangGraph" in merged["skills"]

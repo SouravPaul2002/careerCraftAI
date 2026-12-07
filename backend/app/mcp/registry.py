@@ -17,6 +17,7 @@ from app.mcp.client.github_client import (
     get_repository_readme,
     get_user_github_token,
     list_repository_tree,
+    list_user_repositories,
     read_repository_file,
 )
 
@@ -34,6 +35,12 @@ def get_mcp_tools_for_user(user_id: int) -> List[BaseTool]:
 
 
     # GitHub MCP Tools
+    def _github_list_repos(limit: int = 30) -> List[Dict[str, Any]]:
+        """List the user's public GitHub repositories with descriptions, languages, topics, and URLs."""
+        if not github_token:
+            return [{"error": "GitHub is not connected for this account. Connect GitHub in settings."}]
+        return list_user_repositories(github_token, limit=limit)
+
     def _github_get_repo(owner: str, repo: str) -> Dict[str, Any]:
         """Fetch repository metadata including description, stars, primary language, and topics."""
         if not github_token:
@@ -65,6 +72,11 @@ def get_mcp_tools_for_user(user_id: int) -> List[BaseTool]:
         return get_recent_commits(github_token, owner, repo, limit)
 
     tools.extend([
+        StructuredTool.from_function(
+            func=_github_list_repos,
+            name="github_list_repos",
+            description="List all public repositories for the connected GitHub user (name, owner, description, language, topics, URL).",
+        ),
         StructuredTool.from_function(
             func=_github_get_repo,
             name="github_get_repo_details",

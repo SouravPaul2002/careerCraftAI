@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any, Union
 
 import httpx
@@ -12,6 +13,45 @@ except ImportError:
 from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
+
+
+def extract_text_content(response_or_content: Any) -> str:
+    """Normalize an LLM response or message content (str or list of content blocks) into text."""
+    content = (
+        response_or_content.content
+        if hasattr(response_or_content, "content")
+        else response_or_content
+    )
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                if block.get("type") == "text" or (
+                    "text" in block and block.get("type") != "thinking"
+                ):
+                    text_val = block.get("text")
+                    if isinstance(text_val, str):
+                        parts.append(text_val)
+            elif hasattr(block, "text") and isinstance(getattr(block, "text"), str):
+                parts.append(getattr(block, "text"))
+        return "\n".join(parts)
+    return str(content)
+
+
+def extract_json_text(response_or_content: Any) -> str:
+    """Extract the top-level JSON object string from an LLM response or content."""
+    text = extract_text_content(response_or_content)
+    fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
+    if fence_match:
+        return fence_match.group(1)
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    return match.group(0) if match else text
 
 
 class OllamaResponse:

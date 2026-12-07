@@ -5,7 +5,6 @@ a tailored, ATS-compliant Resume and authentic Cover Letter.
 """
 import json
 import logging
-import re
 from typing import Any, Dict, List, Union
 
 from langchain_core.output_parsers import PydanticOutputParser
@@ -23,7 +22,7 @@ from app.agents.application_generation.prompts import application_prompt_templat
 from app.agents.candidate_analysis.output import CandidateAnalysisOutput
 from app.agents.job_analysis.output import JobAnalysisOutput
 from app.agents.supervisor.output import SupervisorEvaluationOutput
-from app.llm.picker import pick_llm
+from app.llm.picker import extract_json_text, extract_text_content, pick_llm
 
 logger = logging.getLogger(__name__)
 
@@ -190,22 +189,17 @@ def run_application_generation_agent(
     parser = PydanticOutputParser(pydantic_object=ApplicationPackageOutput)
 
     def call_llm(prompt_value) -> str:
-        return llm.invoke(prompt_value).content
+        return extract_text_content(llm.invoke(prompt_value))
 
-    def clean_json_text(response) -> str:
-        text = response.content if hasattr(response, "content") else str(response)
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        return match.group(0) if match else text
-
-    chain = application_prompt_template | call_llm | clean_json_text | parser
+    chain = application_prompt_template | call_llm | extract_json_text | parser
 
     # 3. Execute chain with graceful fallback
     try:
         result: ApplicationPackageOutput = chain.invoke(
             {
-                "job_analysis_text": job_text[:5000],
-                "candidate_analysis_text": candidate_text[:6000],
-                "supervisor_evaluation_text": supervisor_text[:5000],
+                "job_analysis_text": job_text[:6000],
+                "candidate_analysis_text": candidate_text[:10000],
+                "supervisor_evaluation_text": supervisor_text[:6000],
                 "format_instructions": parser.get_format_instructions(),
             }
         )

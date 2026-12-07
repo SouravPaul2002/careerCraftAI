@@ -1,3 +1,6 @@
+import os
+import sys
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -42,6 +45,12 @@ class Settings(BaseSettings):
     # LLM provider: 'auto', 'gemini', 'groq', 'ollama'
     LLM_PROVIDER: str = "auto"
 
+    # LangSmith Observability & Tracing
+    LANGSMITH_TRACING: str = "false"
+    LANGSMITH_ENDPOINT: str = "https://api.smith.langchain.com"
+    LANGSMITH_API_KEY: str = ""
+    LANGSMITH_PROJECT: str = "careercraftAI"
+
     # Optional custom path for ChromaDB persistence
     CHROMA_PERSIST_DIR: str = ""
 
@@ -50,3 +59,22 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def configure_langsmith_env(cfg: Settings = settings) -> None:
+    """Export LangSmith settings to os.environ so LangChain/LangGraph tracing activates."""
+    if cfg.LANGSMITH_TRACING.strip().lower() == "true" and cfg.LANGSMITH_API_KEY.strip():
+        os.environ.setdefault("LANGSMITH_TRACING", "true")
+        os.environ.setdefault("LANGCHAIN_TRACING_V2", "true")
+        if cfg.LANGSMITH_ENDPOINT.strip():
+            os.environ.setdefault("LANGSMITH_ENDPOINT", cfg.LANGSMITH_ENDPOINT.strip())
+            os.environ.setdefault("LANGCHAIN_ENDPOINT", cfg.LANGSMITH_ENDPOINT.strip())
+        os.environ.setdefault("LANGSMITH_API_KEY", cfg.LANGSMITH_API_KEY.strip())
+        os.environ.setdefault("LANGCHAIN_API_KEY", cfg.LANGSMITH_API_KEY.strip())
+        if cfg.LANGSMITH_PROJECT.strip():
+            os.environ.setdefault("LANGSMITH_PROJECT", cfg.LANGSMITH_PROJECT.strip())
+            os.environ.setdefault("LANGCHAIN_PROJECT", cfg.LANGSMITH_PROJECT.strip())
+
+
+if "pytest" not in sys.modules:
+    configure_langsmith_env(settings)

@@ -8,6 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.agents.application_generation.agent import run_application_generation_agent
 from app.agents.candidate_analysis.agent import run_candidate_analysis_agent
+from app.agents.candidate_analysis.mcp_researcher import (
+    gather_mcp_and_rag_evidence,
+    merge_mcp_evidence_into_profile,
+)
 from app.agents.job_analysis.agent import run_job_analysis_agent
 from app.agents.judge.evaluator import run_judge_agent
 from app.agents.revision.agent import run_revision_agent
@@ -15,8 +19,10 @@ from app.agents.supervisor.agent import run_supervisor_agent
 from app.database.connection import engine
 from app.graph.state import AgentGraphState
 from app.models.candidate_profile import CandidateProfile
+from app.models.document_version import DocumentVersion
 from app.models.generated_application import GeneratedApplication
 from app.models.user import User
+from app.services.latex_service import CANONICAL_RESUME_TEMPLATE, render_and_fit_one_page_resume
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +77,20 @@ def candidate_analysis_node(state: AgentGraphState) -> Dict[str, Any]:
                     "projects": [],
                     "education": [],
                 }
+
+        # Dynamically query connected GitHub MCP, Google Drive MCP, and RAG vector store
+        # for JD-relevant projects/docs that may be missing from the static profile snapshot.
+        job_raw_text = state.get("job_raw_text", "")
+        if user_id and job_raw_text:
+            try:
+                mcp_evidence = gather_mcp_and_rag_evidence(
+                    user_id=user_id,
+                    job_raw_text=job_raw_text,
+                    existing_profile=profile_dict,
+                )
+                profile_dict = merge_mcp_evidence_into_profile(profile_dict, mcp_evidence)
+            except Exception as mcp_err:
+                logger.warning(f"MCP/RAG evidence enrichment skipped due to error: {mcp_err}")
 
         analysis_output = run_candidate_analysis_agent(profile_data=profile_dict)
 
@@ -274,3 +294,67 @@ def human_review_node(state: AgentGraphState) -> Dict[str, Any]:
         "status": "completed",
         "human_approved": True,
     }
+
+
+def latex_fit_node(state: AgentGraphState) -> Dict[str, Any]:
+    """Render the approved resume in the canonical LaTeX template and guarantee a 1-page PDF fit."""
+    logger.info("Executing latex_fit_node (1-page canonical LaTeX enforcement)...")
+    generated_app = state.get("generated_application") or {}
+    resume_data = generated_app.get("resume") or {}
+    template_name = state.get("latex_template_name") or CANONICAL_RESUME_TEMPLATE
+    user_id = state.get("user_id")
+    app_id = state.get("application_id")
+    is_approved = bool(state.get("human_approved", False))
+
+    if not resume_data:
+        return {
+            "latex_template_name": template_name,
+            "rendered_resume_latex": None,
+            "resume_page_count": None,
+        }
+
+    try:
+        latex_code, layout_params, page_count, _pdf_bytes = render_and_fit_one_page_resume(
+            resume_data=resume_data,
+            template_name=template_name,
+        )
+
+        # Persist initial canonical 1-page LaTeX DocumentVersion so Studio opens directly to it
+        if app_id and user_id:
+            with Session(engine) as db:
+                existing_max = (
+                    db.query(DocumentVersion)
+                    .filter(
+                        DocumentVersion.application_id == app_id,
+                        DocumentVersion.user_id == user_id,
+                        DocumentVersion.document_type == "resume",
+                        DocumentVersion.template_name == template_name,
+                    )
+                    .order_by(DocumentVersion.version_number.desc())
+                    .first()
+                )
+                next_ver = (existing_max.version_number + 1) if existing_max else 1
+                doc_ver = DocumentVersion(
+                    application_id=app_id,
+                    user_id=user_id,
+                    document_type="resume",
+                    template_name=template_name,
+                    version_number=next_ver,
+                    latex_content=latex_code,
+                    is_approved=is_approved,
+                )
+                db.add(doc_ver)
+                db.commit()
+
+        return {
+            "latex_template_name": template_name,
+            "latex_layout_params": layout_params,
+            "rendered_resume_latex": latex_code,
+            "resume_page_count": page_count,
+        }
+    except Exception as e:
+        logger.error(f"Error in latex_fit_node: {e}")
+        return {
+            "latex_template_name": template_name,
+            "errors": [f"Canonical LaTeX fit error: {str(e)}"],
+        }

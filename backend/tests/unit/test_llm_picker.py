@@ -1,7 +1,12 @@
 import pytest
 from unittest.mock import patch
 
-from app.llm.picker import pick_llm, OllamaChat
+from app.llm.picker import (
+    OllamaChat,
+    extract_json_text,
+    extract_text_content,
+    pick_llm,
+)
 from langchain_groq import ChatGroq
 from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -76,3 +81,61 @@ def test_pick_llm_auto_falls_back_to_ollama_when_no_cloud_keys():
 
         llm = pick_llm("medium")
         assert isinstance(llm, OllamaChat)
+
+
+def test_extract_text_content_handles_string_and_gemini_blocks():
+    class DummyMsg:
+        def __init__(self, content):
+            self.content = content
+
+    assert extract_text_content(DummyMsg("plain text")) == "plain text"
+    assert extract_text_content(None) == ""
+    blocks = [
+        {"type": "thinking", "thinking": "internal thoughts {not json}", "text": "skip"},
+        {
+            "type": "text",
+            "text": '```json\n{"job_title": "Agentic AI Intern"}\n```',
+            "extras": {"signature": "abc"},
+        },
+    ]
+    extracted = extract_text_content(DummyMsg(blocks))
+    assert "internal thoughts" not in extracted
+    assert '"job_title": "Agentic AI Intern"' in extracted
+    assert extract_json_text(DummyMsg(blocks)) == '{"job_title": "Agentic AI Intern"}'
+
+
+def test_configure_langsmith_env():
+    import os
+    from unittest.mock import patch
+    from app.config.settings import Settings, configure_langsmith_env
+
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in {
+            "LANGSMITH_TRACING",
+            "LANGCHAIN_TRACING_V2",
+            "LANGSMITH_ENDPOINT",
+            "LANGCHAIN_ENDPOINT",
+            "LANGSMITH_API_KEY",
+            "LANGCHAIN_API_KEY",
+            "LANGSMITH_PROJECT",
+            "LANGCHAIN_PROJECT",
+        }
+    }
+
+    with patch.dict(os.environ, clean_env, clear=True):
+        cfg = Settings(
+            LANGSMITH_TRACING="true",
+            LANGSMITH_ENDPOINT="https://api.smith.langchain.com",
+            LANGSMITH_API_KEY="lsv2_test_key",
+            LANGSMITH_PROJECT="careercraftAI",
+        )
+        configure_langsmith_env(cfg)
+
+        assert os.environ["LANGSMITH_TRACING"] == "true"
+        assert os.environ["LANGCHAIN_TRACING_V2"] == "true"
+        assert os.environ["LANGSMITH_ENDPOINT"] == "https://api.smith.langchain.com"
+        assert os.environ["LANGSMITH_API_KEY"] == "lsv2_test_key"
+        assert os.environ["LANGSMITH_PROJECT"] == "careercraftAI"

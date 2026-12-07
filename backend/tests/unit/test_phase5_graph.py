@@ -112,10 +112,12 @@ async def test_graph_parallel_execution_mocked():
 
     with patch("app.graph.nodes.run_job_analysis_agent") as mock_job, \
          patch("app.graph.nodes.Session") as mock_session_cls, \
+         patch("app.graph.nodes.gather_mcp_and_rag_evidence", return_value={"projects": [], "skills": [], "evidence_notes": []}), \
          patch("app.graph.nodes.run_candidate_analysis_agent") as mock_cand, \
          patch("app.graph.nodes.run_supervisor_agent") as mock_sup, \
          patch("app.graph.nodes.run_application_generation_agent") as mock_gen, \
-         patch("app.graph.nodes.run_judge_agent") as mock_judge:
+         patch("app.graph.nodes.run_judge_agent") as mock_judge, \
+         patch("app.graph.nodes.render_and_fit_one_page_resume", return_value=("\\documentclass{article}\\begin{document}ok\\end{document}", {"preset": "standard", "body_font_pt": 10}, 1, b"%PDF-1.4")):
 
         mock_job.return_value = MagicMock(
             model_dump=lambda: {"job_title": "Backend AI Developer", "required_skills": ["Python"]}

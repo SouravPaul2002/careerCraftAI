@@ -31,6 +31,7 @@ Instructions:
 5. Provide a 2-3 sentence 'experience_summary' highlighting career trajectory.
    - If the candidate is a fresher, student, or has NO formal employment history in the text, you MUST set 'experience_summary' to null. Do not invent past jobs.
 6. Extract standout achievements or notable projects in 'top_competencies'. If none are evident, return an empty list [].
+7. Extract all verified 'education' entries present in the profile as objects with keys 'degree', 'institution', 'year', and 'grade_or_cgpa' (only if explicitly present; otherwise []).
 Guardrail Reminder:
 - If the candidate profile text is minimal or empty, report only what is present. Never assume unmentioned credentials.
 {format_instructions}"""

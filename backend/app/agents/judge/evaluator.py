@@ -5,14 +5,13 @@ and target Job Description for factual accuracy, alignment, and quality.
 """
 import json
 import logging
-import re
 from typing import Any, Dict, Union
 
 from langchain_core.output_parsers import PydanticOutputParser
 
 from app.agents.judge.output import JudgeEvaluationOutput
 from app.agents.judge.prompts import judge_prompt_template
-from app.llm.picker import pick_llm
+from app.llm.picker import extract_json_text, extract_text_content, pick_llm
 
 logger = logging.getLogger(__name__)
 
@@ -101,23 +100,18 @@ def run_judge_agent(
     llm = pick_llm("low")
     parser = PydanticOutputParser(pydantic_object=JudgeEvaluationOutput)
 
-    def call_llm(prompt_value) -> list[dict[Any, Any] | str] | str:
-        return llm.invoke(prompt_value).content
+    def call_llm(prompt_value) -> str:
+        return extract_text_content(llm.invoke(prompt_value))
 
-    def clean_json_text(response) -> str:
-        text = response.content if hasattr(response, "content") else str(response)
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        return match.group(0) if match else text
-
-    chain = judge_prompt_template | call_llm | clean_json_text | parser
+    chain = judge_prompt_template | call_llm | extract_json_text | parser
 
     # 3. Execute chain with fallback
     try:
         result: JudgeEvaluationOutput = chain.invoke(
             {
-                "job_analysis_text": job_text[:5000],
-                "candidate_profile_text": candidate_profile_text[:6000],
-                "generated_application_text": app_text[:6000],
+                "job_analysis_text": job_text[:6000],
+                "candidate_profile_text": candidate_profile_text[:10000],
+                "generated_application_text": app_text[:8000],
                 "format_instructions": parser.get_format_instructions(),
             }
         )

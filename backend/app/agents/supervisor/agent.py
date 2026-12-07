@@ -4,7 +4,6 @@ Synthesizes Job Analysis and Candidate Analysis into a final compatibility evalu
 """
 import json
 import logging
-import re
 from typing import Any, Dict, Union
 from langchain_core.output_parsers import PydanticOutputParser
 
@@ -12,7 +11,7 @@ from app.agents.candidate_analysis.output import CandidateAnalysisOutput
 from app.agents.job_analysis.output import JobAnalysisOutput
 from app.agents.supervisor.output import SupervisorEvaluationOutput
 from app.agents.supervisor.prompts import supervisor_prompt_template
-from app.llm.picker import pick_llm
+from app.llm.picker import extract_json_text, extract_text_content, pick_llm
 
 logger = logging.getLogger(__name__)
 
@@ -49,18 +48,11 @@ def run_supervisor_agent(
     llm = pick_llm("medium")
     parser = PydanticOutputParser(pydantic_object=SupervisorEvaluationOutput)
 
-    def call_llm(prompt_value) -> list[dict[Any, Any] | str] | str:
-        """Send formatted prompt to Ollama and return text content."""
-        return llm.invoke(prompt_value).content
+    def call_llm(prompt_value) -> str:
+        """Send formatted prompt to LLM and return normalized text content."""
+        return extract_text_content(llm.invoke(prompt_value))
 
-    # Helper to extract clean JSON string from LLM response
-    def clean_json_text(response) -> str:
-        """Extract content from AIMessage and extract JSON block between { and }."""
-        text = response.content if hasattr(response, "content") else str(response)
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        return match.group(0) if match else text
-
-    chain = supervisor_prompt_template | call_llm | clean_json_text | parser
+    chain = supervisor_prompt_template | call_llm | extract_json_text | parser
 
     # Invoke the chain
     try:

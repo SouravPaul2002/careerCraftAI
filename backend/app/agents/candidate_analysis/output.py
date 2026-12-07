@@ -2,7 +2,7 @@
 Pydantic output schema for the Candidate Analysis Agent.
 Defines the structured representation of candidate profile analysis.
 """
-from typing import List, Optional
+from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -32,4 +32,8 @@ class CandidateAnalysisOutput(BaseModel):
     top_competencies: List[str] = Field(
         default_factory=list,
         description="Standout technical achievements, notable project highlights, or key strengths.",
+    )
+    education: List[Dict[str, Optional[str]]] = Field(
+        default_factory=list,
+        description="Verified educational qualifications (degree, institution, year, grade_or_cgpa) present in the profile.",
     )
