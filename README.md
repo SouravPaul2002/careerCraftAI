@@ -1,74 +1,148 @@
 # CareerCraft AI
 
-Multi-Agent AI Job Application Assistant built with FastAPI, React + TypeScript, PostgreSQL, LangGraph, ChromaDB, and MCP.
+An end-to-end **Multi-Agent AI Job Application Assistant** built with **FastAPI**, **LangGraph**, **React + TypeScript**, **PostgreSQL**, **ChromaDB**, **Hugging Face Inference Embeddings**, and **Model Context Protocol (MCP)** tooling.
 
-## Current Progress
-
-### Phase 1 — Project Foundation & Authentication (Complete)
-- **Frontend:** React + TypeScript (Vite), React Router protected routes (`/dashboard`), `/register`, `/login`, and initial dashboard.
-- **Backend:** FastAPI + CORS, PostgreSQL + SQLAlchemy ORM, `bcrypt` password hashing, JWT Bearer authentication.
-- **Model (`users`):** `id`, `email`, `full_name`, `hashed_password`, `is_active`, `created_at`.
-
-### Phase 2 · Step 1 — Google Drive Integration (Complete)
-- **OAuth 2.0:** Read-only Google Drive consent flow (`drive.readonly` + `userinfo.email`) protected with signed `state`.
-- **Encrypted Token Storage (`external_connections`):** Stores `encrypted_access_token` and `encrypted_refresh_token` encrypted with Fernet in PostgreSQL, isolated per user (`user_id` + `provider`).
-- **Document Discovery:** Retrieves authorized Drive metadata filtered strictly to **PDF** and **DOCX** files (`trashed = false`) and highlights candidate-relevant files.
-- **Automatic Refresh:** Refreshes expired Google access tokens automatically when `refresh_token` is present.
-
-### Phase 2 · Step 2 — GitHub Integration (Complete)
-- **OAuth 2.0:** GitHub OAuth flow (`read:user`, `public_repo` scopes) for public repositories only.
-- **Encrypted Token Storage (`external_connections`):** Stores encrypted GitHub access token and username per user.
-- **Repository & File Discovery:** Retrieves authorized public repositories (`visibility=public`) and inspects repo trees to identify documentation (`README`, `docs/*.md`), dependency manifests (`package.json`, `requirements.txt`, `pyproject.toml`, etc.), and source files while ignoring `node_modules`, `venv`, and build folders.
-
-### Phase 2 · Step 3 — Initial Candidate Data Discovery (Complete)
-- **Discovery Workflow (`discovered_items`):** Collects Drive PDF/DOCX metadata and GitHub public repositories (including README/manifest inspection for top projects) in one workflow, persists discovered items per user in PostgreSQL, and preserves review selections (`is_selected`) across re-scans.
-- **Review UI:** Dashboard **Initial Candidate Data Discovery** panel lets the user run discovery, inspect collected metadata, and check/uncheck items before Phase 3 RAG ingestion.
-
-### API Endpoints
-- `GET /` — API welcome message
-- `GET /health` — Backend health check
-- `GET /health/db` — PostgreSQL connection check
-- `POST /api/auth/register` — Register a new user
-- `POST /api/auth/login` — Authenticate and receive a JWT access token
-- `GET /api/auth/me` — Protected endpoint returning the signed-in user
-- `GET /api/integrations/google/auth-url` — *(Protected)* Get Google OAuth consent URL
-- `GET /api/integrations/google/callback` — OAuth callback storing encrypted tokens and redirecting to dashboard
-- `GET /api/integrations/google/status` — *(Protected)* Check Google Drive connection status
-- `DELETE /api/integrations/google/disconnect` — *(Protected)* Disconnect Google Drive
-- `GET /api/integrations/google/files` — *(Protected)* Retrieve authorized PDF & DOCX file metadata
-- `GET /api/integrations/github/auth-url` — *(Protected)* Get GitHub OAuth authorization URL
-- `GET /api/integrations/github/callback` — GitHub OAuth callback storing encrypted token and redirecting to dashboard
-- `GET /api/integrations/github/status` — *(Protected)* Check GitHub connection status
-- `DELETE /api/integrations/github/disconnect` — *(Protected)* Disconnect GitHub
-- `GET /api/integrations/github/repos` — *(Protected)* Retrieve authorized public repositories
-- `GET /api/integrations/github/repos/{owner}/{repo}/files` — *(Protected)* Identify relevant documentation, manifests, and source files
-- `POST /api/discovery/run` — *(Protected)* Run candidate discovery across connected accounts and persist results
-- `GET /api/discovery/items` — *(Protected)* Fetch saved discovered items and source statuses
-- `PATCH /api/discovery/items/{item_id}` — *(Protected)* Toggle `is_selected` on a discovered item
-
-### Environment Variables (`backend/.env`)
-See [`backend/.env.example`](backend/.env.example):
-- `APP_NAME`, `DEBUG`, `FRONTEND_URL`
-- `DATABASE_URL`
-- `SECRET_KEY`, `ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES`
-- `TOKEN_ENCRYPTION_KEY` *(optional; derived from `SECRET_KEY` if blank)*
-- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`
-- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URI`
+Given a pasted Job Description (JD), CareerCraft AI autonomously analyzes role requirements, queries your live **GitHub**, **Google Drive**, and **ChromaDB RAG** knowledge base via MCP tool calling, scores candidate fit, drafts an **ATS-optimized Resume** and **Cover Letter** using Google's XYZ formula, audits claims with an **LLM-as-a-Judge + bounded ReAct revision loop**, and compiles a **1-page verified LaTeX PDF**.
 
 ---
 
-## Running Locally
+## Architecture Overview
 
-### 1. Backend
+```mermaid
+flowchart LR
+    U["React SPA (SSE Stream)"] --> G["Guardrails (Injection & Length)"]
+    G --> JA["Job Analysis Agent"]
+    G --> CA["Candidate Analysis + MCP/RAG Researcher"]
+    CA --> MCP["GitHub & Drive MCP Tools (9) + RAG (3)"]
+    JA --> SUP["Supervisor Fit & Strategy Agent"]
+    CA --> SUP
+    SUP --> APP["Application Generation Agent (XYZ Bullets)"]
+    APP --> JDG["LLM-as-a-Judge Auditor"]
+    JDG -->|REJECTED & retries < 3| REV["ReAct Revision Agent"]
+    REV --> JDG
+    JDG -->|APPROVED| HR["Human Review"]
+    JDG -->|retries >= 3| ESC["Escalate Review"]
+    HR --> FIT["1-Page Canonical LaTeX Fit (pypdf)"]
+    ESC --> FIT
+```
+
+### Multi-Agent & Backend Highlights
+- **9-Node LangGraph Workflow** (`app/graph/`): Parallel Job & Candidate Analysis branches, Supervisor fit scoring, Application Generation, LLM-as-a-Judge auditing, bounded ReAct revision loop (max 3 retries), Human-in-the-Loop (HITL) resume endpoint, and `AsyncPostgresSaver` state checkpointing.
+- **Live MCP + RAG Evidence Researcher** (`app/agents/candidate_analysis/mcp_researcher.py`): Bounded `bind_tools` tool-calling agent (up to 8 iterations) dynamically invoking **9 user-scoped MCP tools** (6 GitHub + 3 Google Drive) and **3 RAG/discovery tools** to retrieve JD-relevant repositories, manifests, READMEs, resumes, education, and achievements.
+- **Incremental RAG Pipeline** (`app/rag/`): Extracts PDF/DOCX/GitHub docs, splits into 850-character chunks (150-character overlap), deduplicates via SHA-256 content hashes, embeds into 384-dimensional vectors via **Hugging Face Inference Router** (`sentence-transformers/all-MiniLM-L6-v2` with lazy local ONNX fallback), and queries ChromaDB with cosine similarity.
+- **1-Page Canonical LaTeX Engine** (`app/services/latex_service.py`): Single-pass LaTeX escaping + Unicode ligature normalization (`escape_latex`), dangerous macro blocking (`\write18`, `\input`, etc.), cloud `pdflatex` compilation via `latexonline.cc` (`POST /data`) and `latex.ytotech.com` (with ReportLab offline fallback), and `pypdf` page-count verification stepping across 5 layout/font presets (`10pt` down to `8.5pt`) to enforce a 1-page resume PDF.
+- **Security & Observability** (`app/guardrails/`, `app/llm/picker.py`): Prompt-injection and delimiter-smuggling detection, JWT authentication, `bcrypt` password hashing, Fernet-encrypted OAuth 2.0 tokens (`external_connections`), multi-provider LLM routing (**Google Gemini `gemini-2.5-flash`**, **Groq Cloud**, **Ollama** local fallback), and **LangSmith** trace integration.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| **Frontend** | React 18, TypeScript, Vite, React Router DOM, Lucide Icons, Fetch SSE streaming |
+| **Backend API** | FastAPI, Pydantic v2, Uvicorn, HTTPX, Authlib |
+| **AI & Agents** | LangGraph, LangChain, `langchain-google-genai`, `langchain-groq`, LangSmith |
+| **RAG & Embeddings** | ChromaDB (cosine similarity), Hugging Face Inference API (`all-MiniLM-L6-v2`, 384d), `pypdf`, `python-docx` |
+| **Database** | PostgreSQL (SQLAlchemy 2 + `psycopg2-binary`), LangGraph `AsyncPostgresSaver` (`psycopg[binary]`) |
+| **Documents & PDF** | Jinja2 (custom `\VAR{}` / `\BLOCK{}` delimiters), `latexonline.cc` / `latex.ytotech.com`, ReportLab, `pypdf` |
+| **Auth & Security** | JWT (`PyJWT`), `bcrypt`, `cryptography` (Fernet), OAuth 2.0 (Google Drive + GitHub) |
+
+---
+
+## Project Structure
+
+```text
+CareerCraftAI/
+├── backend/
+│   ├── app/
+│   │   ├── agents/                 # job_analysis, candidate_analysis (+ mcp_researcher), supervisor, application_generation, judge, revision
+│   │   ├── api/routes/             # 9 FastAPI routers (41 total HTTP endpoints)
+│   │   ├── auth/                   # JWT + bcrypt + Fernet encryption
+│   │   ├── config/settings.py      # Pydantic Settings + LangSmith env bootstrap
+│   │   ├── database/               # SQLAlchemy engine & session management
+│   │   ├── graph/                  # LangGraph state, 9 nodes, routing, workflow, Postgres checkpointer
+│   │   ├── guardrails/             # Prompt injection, input/output validation, evidence & ownership checks
+│   │   ├── llm/picker.py           # Gemini -> Groq -> Ollama routing + content-block normalization
+│   │   ├── mcp/                    # MCP registry (9 tools) + GitHub & Google Drive clients
+│   │   ├── models/                 # 6 SQLAlchemy ORM models
+│   │   ├── rag/                    # Ingestion, chunking, HF embeddings, ChromaDB vector store, retrieval
+│   │   ├── services/               # Discovery, GitHub, Google Drive, Knowledge sync, LaTeX & PDF engine
+│   │   └── templates/latex/        # canonical_resume.tex.j2 + modern/classic/minimal & cover letter templates
+│   ├── tests/                      # 83 unit & integration tests across 10 test suites
+│   └── requirements.txt
+├── frontend/
+│   ├── src/
+│   │   ├── components/             # DiscoveryCard, KnowledgeBaseCard, DocumentStudioCard, Drive/GitHub cards
+│   │   ├── pages/                  # Landing, Login, Register, ChatAssistant, DocumentStudio, Knowledge, Jobs, Integrations
+│   │   ├── services/               # Typed REST & SSE API clients
+│   │   └── types/
+│   └── vercel.json                 # Vercel SPA fallback rewrite
+└── render.yaml                     # Render Free Web Service blueprint
+```
+
+---
+
+## Database & API Surface
+
+### PostgreSQL Tables (6 Core Models + LangGraph Checkpoints)
+- `users` — candidate accounts and `bcrypt` password hashes
+- `external_connections` — Fernet-encrypted Google Drive & GitHub OAuth tokens per user
+- `discovered_items` — discovered Drive PDF/DOCX metadata and GitHub repos with selection state
+- `candidate_profiles` — structured skills, experience, projects, education, and sync timestamps
+- `generated_applications` — tailored resume and cover letter JSON packages + status
+- `document_versions` — versioned LaTeX snapshots and plain-text cover letters
+
+### API Routers (41 Total Endpoints)
+- **System:** `GET /`, `GET /health`, `GET /health/db`
+- **Auth (`/api/auth`):** `/register`, `/login`, `/me`
+- **Google Drive (`/api/integrations/google`):** `/auth-url`, `/callback`, `/status`, `/disconnect`, `/files`
+- **GitHub (`/api/integrations/github`):** `/auth-url`, `/callback`, `/status`, `/disconnect`, `/repos`, `/repos/{owner}/{repo}/files`
+- **Discovery (`/api/discovery`):** `/run`, `/items`, `/items/{item_id}`
+- **Knowledge & RAG (`/api/knowledge`):** `/sync`, `/profile` (`GET`/`PUT`), `/search`, `/documents/{external_id}`
+- **Jobs (`/api/jobs`):** `/normalize`, `/analyze`
+- **Orchestrator (`/api/orchestrator`):** `/run`, `/stream` (SSE), `/resume` (HITL)
+- **MCP (`/api/mcp`):** `/tools`, `/execute`
+- **LaTeX & Studio (`/api/latex`):** `/latest-application`, `/cover-letter-text/{application_id}`, `/templates`, `/validate`, `/render`, `/compile`, `/save-version`, `/versions/{application_id}`, `/download/{version_id}`
+
+---
+
+## Local Development
+
+### 1. Backend Setup
 From `backend/`:
 ```powershell
+python -m venv myenv
+.\myenv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy .env.example .env   # Fill in DATABASE_URL, SECRET_KEY, GEMINI_API_KEY, HF_TOKEN, OAuth keys
 .\myenv\Scripts\uvicorn.exe app.main:app --reload --port 8000
 ```
-- API Docs: `http://localhost:8000/docs`
+- Swagger API Docs: `http://localhost:8000/docs`
 
-### 2. Frontend
+### 2. Frontend Setup
 From `frontend/`:
 ```powershell
+npm.cmd install
+copy .env.example .env   # Set VITE_API_BASE_URL=http://localhost:8000
 npm.cmd run dev
 ```
 - App URL: `http://localhost:3000`
+
+### 3. Running Tests & Builds
+```powershell
+# Backend test suite (83 unit & integration tests)
+cd backend
+.\myenv\Scripts\python -m pytest tests/unit/ tests/integration/ -q
+
+# Frontend TypeScript check & production build
+cd frontend
+npm.cmd run build
+```
+
+---
+
+## Free Cloud Deployment
+
+1. **PostgreSQL (Neon):** Create a free project at [neon.tech](https://neon.tech) and set `DATABASE_URL` (`postgresql://...?sslmode=require`).
+2. **Backend (Render Free Web Service):** Deploy `backend/` using [`render.yaml`](render.yaml) (`uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`), setting `GEMINI_API_KEY`, `HF_TOKEN`, `DATABASE_URL`, `FRONTEND_URL`, and production OAuth credentials/redirect URIs.
+3. **Frontend (Vercel):** Deploy `frontend/` (`npm run build` → `dist/`, SPA routing handled by [`frontend/vercel.json`](frontend/vercel.json)) with `VITE_API_BASE_URL` pointing to your Render backend URL.
